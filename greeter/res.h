@@ -47,7 +47,7 @@ char *res_string_in(const Resources *r, guint32 number, guint32 language);
 /* The 32-bit image of SIZE pixels in ICON group NAME, as an ARGB32 surface, or NULL. */
 cairo_surface_t *res_icon(const Resources *r, ResName name, int size);
 
-/* An extended dialog template (DLGTEMPLATEEX), in dialog units. */
+/* A dialog template (DLGTEMPLATEEX or DLGTEMPLATE), in dialog units. */
 typedef struct {
     char *kind;    /* "Button", "Edit", "Static", "ListBox", "ScrollBar", "ComboBox", or its class's name */
     char *label;   /* its text; "" for a number (LABEL_NUMBER then holds it) */
@@ -67,7 +67,7 @@ typedef struct {
 } ResDialog;
 
 /* Dialog NAME in LANGUAGE (or the first, as res_find_in), or NULL when there is
- * none or it is not an extended one. */
+ * none. */
 ResDialog *res_dialog(const Resources *r, ResName name, guint32 language);
 void res_dialog_free(ResDialog *dialog);
 /* The control with ID, or NULL. */

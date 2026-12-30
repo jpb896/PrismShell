@@ -60,9 +60,6 @@ RosAssets *ros_assets_open(const char *root, const char *lang, const char *cache
         if ((data = res_find(a->msgina, RT_BITMAP, 20001, &size)))
             a->bar = bitmap_decode(data, size, KEY_NONE, FALSE, FALSE);
     }
-    path = g_build_filename(root, "resources/winlogon.exe", NULL);
-    a->winlogon = g_file_test(path, G_FILE_TEST_EXISTS) ? res_open(path) : NULL;
-    g_free(path);
     char *contents = NULL;
     path = g_build_filename(root, "wallpaper/Nebula.bmp", NULL);
     if (g_file_get_contents(path, &contents, &size, NULL))
@@ -84,15 +81,72 @@ RosAssets *ros_assets_open(const char *root, const char *lang, const char *cache
 
 char *ros_string(const RosAssets *a, guint32 number)
 {
-    return res_string_in(a->msgina, number, a->language);
-}
-
-char *ros_winlogon_string(const RosAssets *a, guint32 number)
-{
-    return res_string_in(a->winlogon, number, a->language);
+    gsize size, position = 0;
+    const guint8 *block = res_find_in(a->msgina, RES_NUMBER(RT_STRING), RES_NUMBER(number / 16 + 1), a->language, &size);
+    if (!block)
+        return g_strdup("");
+    for (guint32 i = 0; i < number % 16; i++) {
+        if (position + 2 > size)
+            return g_strdup("");
+        position += 2 + 2 * (gsize)(block[position] | block[position + 1] << 8);
+    }
+    if (position + 2 > size)
+        return g_strdup("");
+    gsize length = 2 * (gsize)(block[position] | block[position + 1] << 8);
+    if (position + 2 + length > size)
+        return g_strdup("");
+    char *text = g_convert((const char *)block + position + 2, length, "UTF-8", "UTF-16LE", NULL, NULL, NULL);
+    return text ? text : g_strdup("");
 }
 
 /* ---- text ---------------------------------------------------------------------------------- */
+
+/* TEXT in the dialog font, with the letter after its first "&" underlined. */
+static PangoLayout *layout_of(RosScreen *s, cairo_t *cr, const char *text, gboolean bold)
+{
+    PangoLayout *layout = pango_cairo_create_layout(cr);
+    cairo_font_options_t *options = cairo_font_options_create();
+    cairo_font_options_set_antialias(options, CAIRO_ANTIALIAS_NONE);
+    cairo_font_options_set_hint_style(options, CAIRO_HINT_STYLE_FULL);
+    pango_cairo_context_set_font_options(pango_layout_get_context(layout), options);
+    cairo_font_options_destroy(options);
+    PangoFontDescription *font = pango_font_description_from_string(s->family);
+    pango_font_description_set_absolute_size(font, s->px * PANGO_SCALE);
+    if (bold)
+        pango_font_description_set_weight(font, PANGO_WEIGHT_BOLD);
+    pango_layout_set_font_description(layout, font);
+    pango_font_description_free(font);
+
+    int mnemonic = -1;
+    GString *plain = NULL;
+    if (strchr(text, '&')) {
+        plain = g_string_new(NULL);
+        for (const char *p = text; *p;) {
+            if (*p == '&' && p[1]) {
+                if (p[1] != '&' && mnemonic < 0)
+                    mnemonic = (int)plain->len;
+                p++;
+            }
+            const char *next = g_utf8_next_char(p);
+            g_string_append_len(plain, p, next - p);
+            p = next;
+        }
+        text = plain->str;
+    }
+    pango_layout_set_text(layout, text, -1);
+    if (mnemonic >= 0) {
+        PangoAttrList *attributes = pango_attr_list_new();
+        PangoAttribute *underline = pango_attr_underline_new(PANGO_UNDERLINE_SINGLE);
+        underline->start_index = (guint)mnemonic;
+        underline->end_index = (guint)(g_utf8_next_char(text + mnemonic) - text);
+        pango_attr_list_insert(attributes, underline);
+        pango_layout_set_attributes(layout, attributes);
+        pango_attr_list_unref(attributes);
+    }
+    if (plain)
+        g_string_free(plain, TRUE);
+    return layout;
+}
 
 /* tmHeight of the dialog font: Tahoma's usWinAscent + usWinDescent at its pixel size. */
 static int text_height(RosScreen *s)
@@ -135,7 +189,7 @@ typedef struct {
 /* Draw TEXT; its width. */
 static int text_at(RosScreen *s, cairo_t *cr, const char *text, int x, int y, Style style)
 {
-    PangoLayout *layout = classic_layout(cr, text, style.bold, s->family, s->px);
+    PangoLayout *layout = layout_of(s, cr, text, style.bold);
     PangoRectangle extent;
     if (style.wrap && style.width > 0) {
         pango_layout_set_width(layout, style.width * PANGO_SCALE);
@@ -198,15 +252,8 @@ static const ResDialog *template_of(RosScreen *s, guint32 number)
 static const ResDialog *current(RosScreen *s)
 {
     static const guint32 numbers[] = {0, ROS_IDD_WELCOME, ROS_IDD_LOGON, ROS_IDD_SHUTDOWN, ROS_IDD_LOCKED,
-                                      ROS_IDD_UNLOCK, ROS_IDD_STATUS};
+                                      ROS_IDD_UNLOCK};
     return s->page == ROS_NONE ? NULL : template_of(s, numbers[s->page]);
-}
-
-void ros_add_action(RosScreen *s, guint32 name, guint32 description)
-{
-    g_return_if_fail(s->action_count < (int)G_N_ELEMENTS(s->actions));
-    s->actions[s->action_count][0] = name;
-    s->actions[s->action_count++][1] = description;
 }
 
 RosScreen *ros_screen_new(RosAssets *assets, const char *user, const char *domain)
@@ -219,10 +266,10 @@ RosScreen *ros_screen_new(RosAssets *assets, const char *user, const char *domai
     s->domain = g_strdup(domain ? domain : "");
     s->focus = s->user->len ? ROS_IDC_PASSWORD : ROS_IDC_USERNAME;
     s->caret = TRUE;
-    ros_add_action(s, ROS_IDS_SHUTDOWN, ROS_IDS_SHUTDOWN_DESC);
-    ros_add_action(s, ROS_IDS_RESTART, ROS_IDS_RESTART_DESC);
+    s->actions[0][0] = ROS_IDS_SHUTDOWN, s->actions[0][1] = ROS_IDS_SHUTDOWN_DESC;
+    s->actions[1][0] = ROS_IDS_RESTART, s->actions[1][1] = ROS_IDS_RESTART_DESC;
+    s->action_count = 2;
     s->lock_message = g_strdup("");
-    s->status = g_strdup("");
     const ResDialog *logon = template_of(s, ROS_IDD_LOGON);
     const char *face = logon ? logon->face : NULL;
     s->family = face && !strcmp(face, "MS UI Gothic") ? "Tahoma, Droid Sans Fallback" : "Tahoma";
@@ -230,7 +277,7 @@ RosScreen *ros_screen_new(RosAssets *assets, const char *user, const char *domai
     /* GdiGetCharDimensions of the dialog font: the dialog units' base in pixels. */
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_RGB24, 8, 8);
     cairo_t *cr = cairo_create(surface);
-    PangoLayout *layout = classic_layout(cr, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", FALSE, s->family, s->px);
+    PangoLayout *layout = layout_of(s, cr, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", FALSE);
     PangoRectangle extent;
     pango_layout_get_pixel_extents(layout, NULL, &extent);
     s->base_x = floor_div(floor_div(extent.width, 26) + 1, 2);
@@ -261,21 +308,10 @@ static gboolean is_kind(const ResControl *c, const char *kind)
     return !g_ascii_strcasecmp(c->kind, kind);
 }
 
-/* msgina fits the status dialog to its banner where the font of the template
- * makes it another size (AdjustStatusMessageWindow): the bar just below the
- * banner, the line and the bottom moved by as much. This is that distance. */
-static int status_shift(RosScreen *s, const ResDialog *t)
-{
-    const ResControl *bar = s->page == ROS_STATUS && t ? res_control(t, ROS_IDC_BAR) : NULL;
-    return bar ? s->assets->banner->height - place(s, bar).y : 0;
-}
-
 void ros_geometry(RosScreen *s, int width, int height, Rect *outer, int *client_x, int *client_y)
 {
     const ResDialog *t = current(s);
     int client_w = t ? muldiv(t->width, s->base_x, 4) : 0, client_h = t ? muldiv(t->height, s->base_y, 8) : 0;
-    if (s->page == ROS_STATUS)
-        client_w = s->assets->banner->width, client_h += status_shift(s, t);
     int outer_w = client_w + 2 * FRAME, outer_h = client_h + 2 * FRAME + CAPTION_HEIGHT + 1;
     /* Measured on ReactOS 0.4.16 at 1024x768: its logon dialogs sit 14 pixels above the centre. */
     int x = floor_div(width - outer_w, 2), y = MAX(0, floor_div(height - outer_h, 2) - 14);
@@ -369,23 +405,12 @@ static void paint(cairo_t *cr, cairo_surface_t *surface, int x, int y)
     cairo_paint(cr);
 }
 
-/* The bar goes round: what leaves it on the right comes back on the left. */
-void ros_draw_bar(RosScreen *s, cairo_t *cr, int x, int y)
+static void frame_line(cairo_t *cr, int x, int y, int w, int h)
 {
-    const Bitmap *bar = s->assets->bar;
-    cairo_save(cr);
-    cairo_rectangle(cr, x, y, bar->width, bar->height);
-    cairo_clip(cr);
-    paint(cr, bar->surface, x + s->bar % bar->width, y);
-    paint(cr, bar->surface, x + s->bar % bar->width - bar->width, y);
-    cairo_restore(cr);
-}
-
-Rect ros_bar(RosScreen *s, int width, int height)
-{
-    int cx, cy;
-    ros_geometry(s, width, height, NULL, &cx, &cy);
-    return (Rect){cx, cy + s->assets->banner->height, s->assets->bar->width, s->assets->bar->height};
+    classic_rgb(cr, CLASSIC_TEXT);
+    cairo_rectangle(cr, x + 0.5, y + 0.5, w - 1, h - 1);
+    cairo_set_line_width(cr, 1);
+    cairo_stroke(cr);
 }
 
 static void draw_dialog(RosScreen *s, cairo_t *cr, int width, int height)
@@ -423,11 +448,6 @@ static void draw_dialog(RosScreen *s, cairo_t *cr, int width, int height)
                                     : c->label_number == ROS_IDI_LOCK ? s->assets->lock : NULL;
             if (icon)
                 paint(cr, icon, px, py);
-        } else if (s->page == ROS_STATUS && id == ROS_IDC_BAR) {
-            Rect bar = ros_bar(s, width, height);
-            ros_draw_bar(s, cr, bar.x, bar.y);
-        } else if (s->page == ROS_STATUS && id == ROS_IDC_STATUS_MESSAGE) {
-            text_at(s, cr, s->status, px, py + status_shift(s, t), style);
         } else if (is_kind(c, "static")) {
             gboolean message = id == ROS_IDC_LOCKED_MESSAGE || id == ROS_IDC_UNLOCK_MESSAGE;
             char *described = id == ROS_IDC_DESCRIPTION ? ros_string(s->assets, s->actions[s->action][1]) : NULL;
@@ -455,7 +475,7 @@ static void draw_dialog(RosScreen *s, cairo_t *cr, int width, int height)
             const char *value = user ? s->user->str : stars;
             /* A single-line edit's text starts below its 2-pixel border and 1-pixel margin,
              * and scrolls so that the caret at its end shows (ES_AUTOHSCROLL). */
-            PangoLayout *probe = classic_layout(cr, value, FALSE, s->family, s->px);
+            PangoLayout *probe = layout_of(s, cr, value, FALSE);
             PangoRectangle extent;
             pango_layout_get_pixel_extents(probe, NULL, &extent);
             g_object_unref(probe);
@@ -499,8 +519,13 @@ static void draw_dialog(RosScreen *s, cairo_t *cr, int width, int height)
         } else if (is_kind(c, "button")) {
             gboolean is_default = c->style & 1;   /* BS_DEFPUSHBUTTON */
             gboolean pressed = s->pressed == id;
-            classic_button(cr, px, py, pw, ph, is_default || s->focus == id,
-                           pressed ? &CLASSIC_PUSHED : &CLASSIC_RAISED);
+            const ClassicEdge *border = pressed ? &CLASSIC_PUSHED : &CLASSIC_RAISED;
+            classic_fill(cr, CLASSIC_FACE, px, py, pw, ph);
+            if (is_default || s->focus == id) {
+                frame_line(cr, px, py, pw, ph);
+                classic_edge(cr, px + 1, py + 1, pw - 2, ph - 2, border);
+            } else
+                classic_edge(cr, px, py, pw, ph, border);
             int shift = pressed ? 1 : 0;
             style.width = pw, style.height = ph, style.center = TRUE;
             text_at(s, cr, c->label, px + shift, py + shift, style);
@@ -515,7 +540,7 @@ static void draw_dialog(RosScreen *s, cairo_t *cr, int width, int height)
 static void draw_message(RosScreen *s, cairo_t *cr, int width, int height)
 {
     int w = 70 * s->base_x;
-    PangoLayout *probe = classic_layout(cr, s->message, FALSE, s->family, s->px);
+    PangoLayout *probe = layout_of(s, cr, s->message, FALSE);
     PangoRectangle extent;
     pango_layout_set_width(probe, (w - 24) * PANGO_SCALE);
     pango_layout_set_wrap(probe, PANGO_WRAP_WORD_CHAR);
@@ -531,7 +556,9 @@ static void draw_message(RosScreen *s, cairo_t *cr, int width, int height)
     text_at(s, cr, s->message, x + 12, top, style);
     int button_w = 75, button_h = 23;
     int ox = x + floor_div(w - button_w, 2), oy = top + text_h + 14;
-    classic_button(cr, ox, oy, button_w, button_h, TRUE, &CLASSIC_RAISED);
+    classic_fill(cr, CLASSIC_FACE, ox, oy, button_w, button_h);
+    frame_line(cr, ox, oy, button_w, button_h);
+    classic_edge(cr, ox + 1, oy + 1, button_w - 2, button_h - 2, &CLASSIC_RAISED);
     style = STYLE;
     style.width = button_w, style.height = button_h, style.center = TRUE;
     text_at(s, cr, "OK", ox, oy, style);
