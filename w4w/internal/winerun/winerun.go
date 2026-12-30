@@ -15,6 +15,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"win4wine/w4w/internal/pystr"
+	"win4wine/w4w/internal/textenc"
 )
 
 // Root is the checkout the w4w binary belongs to: $W4W_ROOT if set, else
@@ -75,6 +78,23 @@ func Env(base []string, set ...string) []string {
 	return out
 }
 
+// LeaveSession removes the variables of a win4wine session from this
+// process's environment. w4w may be started from a terminal in one: its Wine
+// would then take the other prefix for that session's shell (from the Windows
+// 2000 desktop, XP's prefix got Windows 2000's All Users folders, and XP's
+// Start menu no programs).
+func LeaveSession() {
+	if _, inside := os.LookupEnv("WIN4WINE_EXTERNAL_SHELL"); !inside {
+		return
+	}
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "WIN4WINE_") && name != "WIN4WINE_PROGRESS" || name == "WINEDLLOVERRIDES" {
+			os.Unsetenv(name)
+		}
+	}
+}
+
 // Unset is env.pop(NAME) for each NAME.
 func Unset(env []string, names ...string) []string {
 	out := make([]string, 0, len(env))
@@ -103,14 +123,6 @@ func Getenv(env []string, name string) (string, bool) {
 	return "", false
 }
 
-// EnvOr is this process's variable NAME, or FALLBACK when it is not set.
-func EnvOr(name, fallback string) string {
-	if value, ok := os.LookupEnv(name); ok {
-		return value
-	}
-	return fallback
-}
-
 // CalledProcessError is subprocess.CalledProcessError (check=True).
 type CalledProcessError struct {
 	Cmd    []string
@@ -119,9 +131,9 @@ type CalledProcessError struct {
 
 func (e *CalledProcessError) Error() string {
 	if e.Status < 0 {
-		return fmt.Sprintf("Command %s died with signal %d.", fmt.Sprintf("%q", e.Cmd), -e.Status)
+		return fmt.Sprintf("Command %s died with signal %d.", cmdRepr(e.Cmd), -e.Status)
 	}
-	return fmt.Sprintf("Command %s returned non-zero exit status %d.", fmt.Sprintf("%q", e.Cmd), e.Status)
+	return fmt.Sprintf("Command %s returned non-zero exit status %d.", cmdRepr(e.Cmd), e.Status)
 }
 
 // TimeoutError is subprocess.TimeoutExpired.
@@ -131,7 +143,15 @@ type TimeoutError struct {
 }
 
 func (e *TimeoutError) Error() string {
-	return fmt.Sprintf("Command %s timed out after %g seconds", fmt.Sprintf("%q", e.Cmd), e.Timeout.Seconds())
+	return fmt.Sprintf("Command %s timed out after %g seconds", cmdRepr(e.Cmd), e.Timeout.Seconds())
+}
+
+func cmdRepr(cmd []string) string {
+	items := make([]string, len(cmd))
+	for i, c := range cmd {
+		items[i] = pystr.Repr(c)
+	}
+	return "'[" + strings.Join(items, ", ") + "]'"
 }
 
 // Opts are subprocess.run's keywords.
@@ -169,27 +189,8 @@ func Run(o Opts, cmd ...string) (int, error) {
 		if !killed || kept || filepath.Base(cmd[0]) != "wine" || try == wineTries {
 			return status, err
 		}
-		fmt.Fprintf(os.Stderr, "Signal %d ended %s; running it again\n", -status, fmt.Sprintf("%q", cmd))
+		fmt.Fprintf(os.Stderr, "Signal %d ended %s; running it again\n", -status, cmdRepr(cmd))
 	}
-}
-
-// withoutMenuBuilder is ENV (nil: os.Environ()) without winemenubuilder, which
-// writes a prefix's file types and Start menu into the user's Linux desktop
-// (~/.local/share/applications): a Linux program that opened a file by them
-// started another shell's prefix, with a "wine" that need not exist.
-func withoutMenuBuilder(env []string) []string {
-	const name, off = "WINEDLLOVERRIDES", "winemenubuilder.exe=d"
-	if env == nil {
-		env = os.Environ()
-	}
-	overrides, _ := Getenv(env, name)
-	if strings.Contains(overrides, "winemenubuilder.exe=") {
-		return env
-	}
-	if overrides != "" {
-		overrides += ";"
-	}
-	return Env(env, name+"="+overrides+off)
 }
 
 func runOnce(o Opts, cmd ...string) (int, error) {
@@ -201,9 +202,6 @@ func runOnce(o Opts, cmd ...string) (int, error) {
 	}
 	c := exec.CommandContext(ctx, cmd[0], cmd[1:]...)
 	c.Env = o.Env
-	if filepath.Base(cmd[0]) == "wine" {
-		c.Env = withoutMenuBuilder(o.Env)
-	}
 	c.Dir = o.Dir
 	switch {
 	case o.Stdin != nil:
@@ -258,9 +256,111 @@ func Output(o Opts, cmd ...string) ([]byte, int, error) {
 	return []byte(out.String()), status, err
 }
 
+// Wine runs one wine program with one environment.
+type Wine struct {
+	Path string   // the wine program, a path or a name looked up in PATH
+	Env  []string // its environment; nil is os.Environ()
+}
+
+// Run is subprocess.run([wine, *ARGS], env=env, check=True), the output
+// inherited.
+func (w *Wine) Run(args ...string) error {
+	_, err := Run(Opts{Env: w.Env, Check: true}, append([]string{w.Path}, args...)...)
+	return err
+}
+
+// RunOpts runs wine with ARGS and O (O.Env defaults to the Wine's).
+func (w *Wine) RunOpts(o Opts, args ...string) (int, error) {
+	if o.Env == nil {
+		o.Env = w.Env
+	}
+	return Run(o, append([]string{w.Path}, args...)...)
+}
+
+// Server is Path(wine).with_name('wineserver').
+func (w *Wine) Server() string {
+	dir := filepath.Dir(w.Path)
+	if !strings.Contains(w.Path, "/") {
+		return "wineserver"
+	}
+	return filepath.Join(dir, "wineserver")
+}
+
+// ResolvedServer is Path(shutil.which(wine) or wine).resolve().with_name('wineserver').
+func (w *Wine) ResolvedServer() string {
+	path := w.Path
+	if !strings.Contains(path, "/") {
+		if found, err := exec.LookPath(path); err == nil {
+			path = found
+		}
+	}
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	return filepath.Join(filepath.Dir(path), "wineserver")
+}
+
+// ServerWait is `wineserver -w` (check as given, TIMEOUT 0 for none).
+func (w *Wine) ServerWait(check bool, timeout time.Duration) error {
+	_, err := Run(Opts{Env: w.Env, Check: check, Timeout: timeout}, w.Server(), "-w")
+	return err
+}
+
+// ServerKill is `wineserver -k`.
+func (w *Wine) ServerKill(check bool, timeout time.Duration) error {
+	_, err := Run(Opts{Env: w.Env, Check: check, Timeout: timeout}, w.Server(), "-k")
+	return err
+}
+
 // WindowsPath is 'Z:' + str(path).replace('/', '\\'): a Unix path as Wine's Z: drive has it.
 func WindowsPath(path string) string {
 	return "Z:" + strings.ReplaceAll(path, "/", "\\")
+}
+
+// Regedit imports the .reg TEXT with each of PROGRAMS (`wine PROGRAM /S
+// FILE`, check=True), from a UTF-16 file in a temporary folder. No
+// PROGRAMS: the 32-bit regedit.
+func (w *Wine) Regedit(text string, programs ...string) error {
+	if len(programs) == 0 {
+		programs = []string{`C:\windows\syswow64\regedit.exe`}
+	}
+	temp, err := os.MkdirTemp("", "tmp")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(temp)
+	reg := filepath.Join(temp, "extras.reg")
+	if err := textenc.WriteUTF16(reg, text); err != nil {
+		return err
+	}
+	for _, program := range programs {
+		if err := w.Run(program, "/S", WindowsPath(reg)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// RegFile is the text of a .reg file of KEYS in order, each with its value
+// lines: "Windows Registry Editor Version 5.00", a blank line, then
+// "[KEY]", its lines and a blank line for each, joined with \r\n and
+// ending in \r\n, as the Python modules wrote them.
+func RegFile(keys []string, values func(key string) []string) string {
+	lines := []string{"Windows Registry Editor Version 5.00", ""}
+	for _, k := range keys {
+		lines = append(lines, "["+k+"]")
+		lines = append(lines, values(k)...)
+		lines = append(lines, "")
+	}
+	return strings.Join(lines, "\r\n") + "\r\n"
+}
+
+// RegQuote is a .reg string: in quotes, backslashes and quotes escaped.
+func RegQuote(s string) string {
+	return `"` + strings.ReplaceAll(strings.ReplaceAll(s, `\`, `\\`), `"`, `\"`) + `"`
 }
 
 // HexBytes is ','.join(f'{b:02x}' for b in data).
