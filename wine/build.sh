@@ -45,7 +45,8 @@ cd "$build"
 extra=()
 for version in {24..43}; do extra+=("--disable-d3dx9_$version"); done
 for version in {33..43}; do extra+=("--disable-d3dx10_$version"); done
-for version in {33..42} 46 47; do extra+=("--disable-d3dcompiler_$version"); done
+# (Not 47: Direct2D needs it, and Windows 8's own apps need that.)
+for version in {33..42} 46; do extra+=("--disable-d3dcompiler_$version"); done
 # On x86_64, new WoW64: 64-bit Unix libraries only, with i386 and x86_64 PE
 # modules, so the host needs no i386 libraries and runs 32-bit and 64-bit
 # applications. On i386 (untested), a 32-bit Wine. ARM64 machines run the
@@ -105,7 +106,7 @@ for arch in "${archs[@]}"; do
 done
 # Every PE module needs the file alignment of a page (4096): Wine cannot map
 # another, and each program would read its own copy into memory. Stripping has
-# changed it before (patch winebuild-strip-one-at-a-time).
+# changed it before (patch 0447).
 echo '>>> Checking the alignment of the modules'
 unaligned=0
 for module in "$install"/lib/wine/*-windows/*; do
