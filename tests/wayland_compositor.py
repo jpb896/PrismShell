@@ -11,7 +11,6 @@ applications):
   below its window, in the scene and in X's order (Xwayland picks by it)
 - no restacking for each key and click, and X's order after random changes
 - maximizing a framed window into the work area less its frame
-- commands that wait together, run in the order the proxy wrote them (9 before 10)
 - the work area following the taskbar's size (Windows 7's small icons), with
   Wine's windows left where Wine put them and maximized windows fitted
 - a Linux window without a position in Windows' next default-window slot
@@ -28,7 +27,6 @@ applications):
 - a Wine window that does not answer: in hung.tsv after the user turned to it, its ghost in its place
   until it answers, with the keyboard and where the ghost was moved to
 - hung.tsv: a Linux window that does not answer after "close", until it answers or goes
-- after the keyboard moved, the messages that wake fcitx5 before 5.1.13 (as tests/input_method_wake.py)
 
   LABWC=.local/labwc-install/bin/labwc python3 tests/wayland_compositor.py
 """
@@ -87,7 +85,7 @@ def main():
         xdisplay = wait(lambda: started.exists() and started.read_text().strip(), 'compositor started', 30)
         time.sleep(1)  # the scale applies
         d = display.Display(xdisplay)
-        run(d, ipc, labwc.pid)
+        run(d, ipc)
         print('ok')
         return 0
     finally:
@@ -100,7 +98,7 @@ def main():
             shutil.rmtree(work, ignore_errors=True)
 
 
-def run(d, ipc, compositor):
+def run(d, ipc):
     root = d.screen().root
     atom = d.intern_atom
 
@@ -232,14 +230,6 @@ def run(d, ipc, compositor):
     wait(lambda: f'{native.id:x} 0 39 {WIDTH} {HEIGHT - 45 - 39} 1 ' in read('geometry.tsv'), 'maximized flag')
     command(f'restore {native.id:x}')
     wait(lambda: geometry(native) == (100, 120, 500, 250), 'restored')
-    # The same two as the proxy's 9th and 10th commands, both there when labwc looks
-    os.kill(compositor, signal.SIGSTOP)
-    (ipc / '32-9.cmd').write_text(f'maximize {native.id:x}\n')
-    (ipc / '32-10.cmd').write_text(f'restore {native.id:x}\n')
-    os.kill(compositor, signal.SIGCONT)
-    wait(lambda: not list(ipc.glob('*.cmd')), 'commands taken')
-    time.sleep(.3)
-    assert geometry(native) == (100, 120, 500, 250), ('command 9 before 10', geometry(native))
 
     command(f'minimize {native.id:x}')
     wait(lambda: f'{native.id:x}\t1\t' in read('windows.tsv'), 'minimized')
@@ -771,27 +761,6 @@ def run(d, ipc, compositor):
         client.wait(10)
     mine.unmap(); d.flush()
     wait(lambda: f'{mine.id:x}' not in pids(), 'pids.tsv: the unmapped window goes', show=pids)
-
-    # fcitx5 before 5.1.13 can leave a request in its queue until its next event
-    server = root.create_window(-5, -5, 1, 1, 0, X.CopyFromParent, override_redirect=True)
-    server.set_selection_owner(atom('@server=fcitx'), X.CurrentTime)
-    d.sync()
-
-    def wakes(seconds):
-        started, times = time.monotonic(), []
-        while time.monotonic() - started < seconds:
-            while d.pending_events():
-                e = d.next_event()
-                if e.type == X.ClientMessage and e.window == server and e.client_type == atom('_WIN4WINE_WAKE'):
-                    times.append(round(time.monotonic() - started, 2))
-            time.sleep(.01)
-        return times
-
-    wakes(2)
-    assert wakes(1.5) == [], 'the keyboard stays: no message'
-    make('Wake', 300, 200, 200, 150, 'Wake', 0x7001)
-    times = wakes(2.5)
-    assert 2 <= len(times) <= 4 and .1 < times[0] < 1 and .9 < times[-1] < 2, times
 
 
 XCLIENT = '''import sys

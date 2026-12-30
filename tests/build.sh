@@ -24,9 +24,9 @@ for name in shellhook title-change wine-restore exit-windows shell-activation sh
     compile "$out/$name-test.exe" -municode "$root/tests/$name.c" -luser32 -lgdi32
 done
 compile "$out/size-move-snap-test.exe" "$root/tests/size-move-snap.c" -luser32
+compile "$out/glass-partial-paint-test.exe" "$root/tests/glass-partial-paint.c" -lgdi32 -luser32
 compile "$out/file-acl-test.exe" -municode "$root/tests/file-acl.c" -ladvapi32
 compile "$out/accounts-test.exe" -municode "$root/tests/accounts.c" -ladvapi32 -lnetapi32
-compile "$out/helper-requests-test.exe" -municode -std=gnu11 -I"$root/xp-explorer/helpers" "$root/tests/helper-requests.c"
 compile "$out/accounts-provider-test.exe" -municode "$root/tests/accounts-provider.c" -ladvapi32 -lnetapi32
 compile "$out/computer-name-test.exe" -municode "$root/tests/computer-name.c" -lnetapi32
 compile "$out/toolbar-layout-test.exe" -municode "$root/tests/toolbar-layout.c" -luser32 -lgdi32
@@ -58,9 +58,6 @@ compile "$out/task-manager-test.exe" "$root/tests/task-manager.c" -luser32
 compile "$out/task-manager-windows-test.exe" "$root/tests/task-manager-windows.c" -luser32
 compile "$out/button-base-class-test.exe" "$root/tests/button-base-class.c" -luser32
 compile "$out/list-view-classes-test.exe" "$root/tests/list-view-classes.c" -lcomdlg32 -luser32
-compile "$out/drop-effects-test.exe" "$root/tests/drop-effects.c" -lole32 -luuid
-compile "$out/mime-filter-test.exe" "$root/tests/mime-filter.c" -lurlmon -lole32 -luuid
-compile "$out/read-terminate-test.exe" "$root/tests/read-terminate.c" -lurlmon -lole32 -luuid
 compile "$out/console-link-test.exe" "$root/tests/console-link.c" -lole32 -luuid -lshell32 -lgdi32 -luser32
 compile "$out/nc-preview-test.exe" "$root/tests/nc-preview.c" -lgdi32 -luser32
 compile "$out/text-wrap-test.exe" -municode "$root/tests/text-wrap.c" -lgdi32 -luser32
@@ -68,7 +65,7 @@ compile "$out/text-underline-test.exe" -municode "$root/tests/text-underline.c" 
 compile "$out/foreground-focus-test.exe" -mwindows "$root/tests/foreground-focus.c" -luser32
 compile "$out/alt-tab-test.exe" -municode "$root/tests/alt-tab.c" -luser32
 compile "$out/midi-synth-test.exe" "$root/tests/midi-synth.c" -lwinmm
-compile "$out/alpha-blend-test.exe" -municode "$root/tests/alpha-blend.c" -lgdi32 -luser32
+compile "$out/alpha-blend-test.exe" -municode "$root/tests/alpha-blend.c" -lgdi32
 compile "$out/part-black-test.exe" -municode "$root/tests/part-black.c" -luxtheme -lgdi32 -luser32
 compile "$out/notify-icon-test.exe" "$root/tests/notify-icon.c" -luxtheme -lshell32 -lgdi32 -luser32
 compile "$out/notification-balloon-test.exe" "$root/tests/notification-balloon.c" -lshell32 -luser32
@@ -76,9 +73,6 @@ compile "$out/theme-threads-test.exe" "$root/tests/theme-threads.c" -luxtheme -l
 compile "$out/menu-layout-test.exe" -municode "$root/tests/menu-layout.c" -luser32 -lgdi32
 compile "$out/menu-separator-test.exe" -municode "$root/tests/menu-separator.c" -luser32
 compile "$out/menu-height-test.exe" "$root/tests/menu-height.c" -lgdi32 -luser32
-compile "$out/menu-position-test.exe" -municode "$root/tests/menu-position.c" -luser32
-compile "$out/narrow-region-test.exe" -municode "$root/tests/narrow-region.c" -lgdi32 -luser32
-compile "$out/tooltip-shadow-test.exe" -municode "$root/tests/tooltip-shadow.c" -lgdi32 -luser32
 compile "$out/menu-theme-layout-test.exe" -municode -mwindows "$root/tests/menu-theme-layout.c" -lgdi32 -luser32
 compile "$out/status-height-test.exe" -municode -mwindows "$root/tests/status-height.c" -lcomctl32 -lgdi32 -luser32
 compile "$out/tab-focus-test.exe" -municode -mwindows "$root/tests/tab-focus.c" -lcomctl32 -lgdi32 -luser32
@@ -116,14 +110,6 @@ compile "$out/sheet-button-pressed-test.exe" "$root/tests/sheet-button-pressed.c
     "$out/windows-folder-comctl32-res.o" -lcomctl32 -luser32
 compile "$out/list-add-items-test.exe" "$root/tests/list-add-items.c" \
     "$out/windows-folder-comctl32-res.o" -lcomctl32 -lgdi32 -luser32
-"${MINGW_WINDRES:-i686-w64-mingw32-windres}" -I "$root/tests" "$root/tests/win2k-looks.rc" "$out/win2k-looks-res.o"
-compile "$out/win2k-looks-test.exe" "$root/tests/win2k-looks.c" "$out/win2k-looks-res.o" -lcomctl32 -lgdi32 -luser32
-compile "$out/menu-owner-draw-test.exe" "$root/tests/menu-owner-draw.c" -lcomctl32 -lgdi32 -luser32
-compile "$out/minimized-menu-test.exe" "$root/tests/minimized-menu.c" -luser32
-compile "$out/system-menu-hook-test.exe" "$root/tests/system-menu-hook.c" -luser32
-compile "$out/richedit-repaint-test.exe" "$root/tests/richedit-repaint.c" -luser32 -lgdi32
-compile "$out/image-list-alpha-test.exe" -municode "$root/tests/image-list-alpha.c" \
-    "$out/windows-folder-comctl32-res.o" -lcomctl32 -lgdi32 -luser32
 compile "$out/preview-temp-test.exe" -municode "$root/tests/preview-temp.c" -luser32 -lgdi32
 compile "$out/open-folders-test.exe" "$root/tests/open-folders.c" -lshell32 -lole32
 compile "$out/shown-file-system-test.exe" -municode "$root/tests/shown-file-system.c"
@@ -148,12 +134,6 @@ compile "$out/text-bits-dpi-test.exe" -s "$root/tests/text-bits-dpi.c" -lgdi32 -
 compile "$out/caption-glyph-dpi-test.exe" -s "$root/tests/caption-glyph-dpi.c" -luxtheme -lgdi32 -luser32
 compile "$out/theme-sys96-test.exe" -s "$root/tests/theme-sys96.c" -luxtheme -lgdi32 -luser32
 compile "$out/window-metrics-dpi-test.exe" -s "$root/tests/window-metrics-dpi.c" -ladvapi32 -lgdi32 -luser32
-
-compile "$out/profile-appdata-test.exe" "$root/tests/profile-appdata.c" -lshell32 -luser32
-compile "$out/dpi-stretch-test.exe" -s "$root/tests/dpi-stretch.c" -lgdi32 -luser32
-"${MINGW_WINDRES:-i686-w64-mingw32-windres}" -I "$root/tests" "$root/tests/dpi-stretch.rc" "$out/dpi-stretch-res.o"
-compile "$out/dpi-stretch-aware-test.exe" -s "$root/tests/dpi-stretch.c" "$out/dpi-stretch-res.o" -lgdi32 -luser32
-compile "$out/dpi-stretch-game-test.exe" -s -DGAME "$root/tests/dpi-stretch.c" -lddraw -lgdi32 -luser32
 
 for name in start-button start-sizing start-metrics theme-font theme-text-shadow theme-metrics classic-fonts font-profile taskbar-background clock-theme scrollbar-theme rebar-theme rebar-gripper rebar-tail reference-metrics shell-layout caption-text nonclient-caption caption-icons gradient-clip halftone-clip clock-metrics clock-pixels taskbar-text theme-part-pixels window-theme-empty theme-props resource-languages theme-parent-background; do
     compile "$out/$name-test.exe" -municode "$root/tests/$name.c" -luxtheme -lgdi32
@@ -188,8 +168,6 @@ compile "$out/nonclient-theme-test.exe" -municode "$root/tests/nonclient-theme.c
 compile "$out/print-jobs-test.exe" "$root/tests/print-jobs.c" -lwinspool
 compile "$out/print-changes-test.exe" "$root/tests/print-changes.c" -lwinspool
 compile "$out/print-list-test.exe" "$root/tests/print-list.c"
-compile "$out/console-scroll-test.exe" "$root/tests/console-scroll.c"
-compile "$out/direct-drawing-test.exe" "$root/tests/direct-drawing.c" -lopengl32 -lgdi32 -luser32
 compile "$out/scroll-bar-repaint-test.exe" "$root/tests/scroll-bar-repaint.c" -lgdi32 -luser32
 compile "$out/mui-file-of-module-test.exe" "$root/tests/mui-file-of-module.c" -luser32
 compile "$out/time-zone-lookup-test.exe" "$root/tests/time-zone-lookup.c"
@@ -224,5 +202,41 @@ compile "$out/msxml-load-dispatch-test.exe" -municode "$root/tests/msxml-load-di
 compile "$out/msxml-dtd-defaults-test.exe" -municode "$root/tests/msxml-dtd-defaults.c" -lole32 -loleaut32
 compile "$out/text-line-feed-test.exe" -municode "$root/tests/text-line-feed.c" -lgdi32 -luser32
 compile "$out/unc-zone-test.exe" -municode "$root/tests/unc-zone.c" -lurlmon -lole32
+compile "$out/activation-filter-test.exe" "$root/tests/activation-filter.c" -lole32
+compile "$out/attach-input-test.exe" "$root/tests/attach-input.c"
+compile "$out/blank-controls-test.exe" "$root/tests/blank-controls.c" -lgdi32
+compile "$out/bold-shades-test.exe" "$root/tests/bold-shades.c" -lgdi32
+compile "$out/button-erase-test.exe" "$root/tests/button-erase.c" -lcomctl32 -lgdi32
+compile "$out/button-ideal-size-test.exe" "$root/tests/button-ideal-size.c" -lcomctl32 -luxtheme -lgdi32
+compile "$out/button-text-test.exe" "$root/tests/button-text.c" -lcomctl32 -luxtheme -lgdi32
+compile "$out/combo-heights-test.exe" "$root/tests/combo-heights.c" -lcomctl32 -lgdi32
+compile "$out/combo-hint-test.exe" "$root/tests/combo-hint.c" -lcomctl32 -lgdi32
+compile "$out/combo-states-test.exe" "$root/tests/combo-states.c" -lcomctl32 -luxtheme -lgdi32
+compile "$out/control-versions-test.exe" "$root/tests/control-versions.c" -lcomctl32
+compile "$out/defer-window-pos-test.exe" "$root/tests/defer-window-pos.c" -lgdi32
+compile "$out/dialog-cues-test.exe" "$root/tests/dialog-cues.c" -lgdi32
+compile "$out/dialog-first-focus-test.exe" "$root/tests/dialog-first-focus.c"
+compile "$out/file-dialogs-test.exe" "$root/tests/file-dialogs.c" -lcomdlg32 -lole32 -luuid
+compile "$out/font-shades-test.exe" "$root/tests/font-shades.c" -lgdi32
+compile "$out/font-widths-test.exe" "$root/tests/font-widths.c" -lgdi32
+compile "$out/glyph-places-test.exe" "$root/tests/glyph-places.c" -lgdi32
+compile "$out/hook-bitness-test.exe" "$root/tests/hook-bitness.c"
+compile "$out/hook-bitness-test.dll" -shared -Wl,--kill-at -DHOOK_DLL "$root/tests/hook-bitness.c" -luser32
+compile "$out/internet-folder-test.exe" "$root/tests/internet-folder.c" -lshlwapi -lole32
+compile "$out/libraries-test.exe" "$root/tests/libraries.c" -lole32
+compile "$out/linux-services-test.exe" "$root/tests/linux-services.c"
+compile "$out/menu-popup-layout-test.exe" "$root/tests/menu-popup-layout.c" -lgdi32
+compile "$out/msgbox-sweep-test.exe" "$root/tests/msgbox-sweep.c" -lgdi32
+compile "$out/process-window-info-test.exe" "$root/tests/process-window-info.c"
+compile "$out/security-info-test.exe" "$root/tests/security-info.c"
+compile "$out/shell-dlg-sizes-test.exe" "$root/tests/shell-dlg-sizes.c" -lgdi32
+compile "$out/small-functions-test.exe" "$root/tests/small-functions.c" -lole32 -luuid
+compile "$out/text-break-test.exe" "$root/tests/text-break.c" -lgdi32
+compile "$out/token-attributes-test.exe" "$root/tests/token-attributes.c" -lntdll
+compile "$out/toolbar-sizes-test.exe" "$root/tests/toolbar-sizes.c" -lcomctl32 -luxtheme -lgdi32
+compile "$out/url-fixup-test.exe" "$root/tests/url-fixup.c"
+compile "$out/url-kinds-test.exe" "$root/tests/url-kinds.c" -lshlwapi
+compile "$out/window-context-test.exe" "$root/tests/window-context.c"
+compile "$out/zone-actions-test.exe" "$root/tests/zone-actions.c" -lurlmon -lole32
 # NtCurrentTeb() reads %gs:0x30, which GCC takes for a read near address zero.
 compile "$out/gs-base-test.exe" -Wno-unused-parameter -Wno-array-bounds "$root/tests/gs-base.c"

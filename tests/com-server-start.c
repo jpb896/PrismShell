@@ -114,7 +114,7 @@ static int start_other(int which, const char *delay, const char *other)
 
 static LONG registration(int which, const char *arguments)
 {
-    char key[128], path[MAX_PATH], line[MAX_PATH + 64];
+    char key[640], path[MAX_PATH], line[MAX_PATH + 64];
     WCHAR name[40];
     CLSID id = class_of(which);
 

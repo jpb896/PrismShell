@@ -56,7 +56,7 @@ int main(void)
     UNICODE_STRING name = { sizeof(path) - sizeof(WCHAR), sizeof(path), path };
     OBJECT_ATTRIBUTES attr = { .Length = sizeof(attr), .ObjectName = &name, .Attributes = OBJ_CASE_INSENSITIVE };
     HKEY software, key, child;
-    char mark[64], line[64];
+    char mark[64], line[80];
     HANDLE event = CreateEventA( NULL, FALSE, FALSE, NULL ), created;
     const char *dir = getenv( "WINEPREFIX" );
     DWORD value = 1;

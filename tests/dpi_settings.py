@@ -2,8 +2,8 @@
 """session/dpi.c: the prefix's LogPixels and font smoothing, and the settings Linux applications get from them.
 
 With DISPLAY set (Xvfb is enough), also checks that Xft.dpi, and with
-ClearType Xft.rgba, and xterm's copy and paste keys land in the root window's
-resources next to the ones already there."""
+ClearType Xft.rgba, land in the root window's resources next to the ones
+already there."""
 import os
 from pathlib import Path
 import sys
@@ -19,14 +19,9 @@ if isinstance(lib, str):
 lib.dpi_prefix.argtypes = [ctypes.c_char_p, ctypes.c_bool]
 lib.dpi_prefix_cleartype.argtypes = [ctypes.c_char_p]
 lib.dpi_prefix_cleartype.restype = ctypes.c_bool
-for function in (lib.dpi_environment, lib.dpi_gtk_environment):
-    function.restype = ctypes.POINTER(ctypes.c_char_p)
-    function.argtypes = [ctypes.c_void_p, ctypes.c_int]
-lib.dpi_output_scale.restype = ctypes.c_double
-glib = ctypes.CDLL('libglib-2.0.so.0')
-glib.g_environ_setenv.restype = ctypes.c_void_p
-glib.g_environ_setenv.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
-lib.dpi_set_resources.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_bool]
+lib.dpi_environment.restype = ctypes.POINTER(ctypes.c_char_p)
+lib.dpi_environment.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_bool]
+lib.dpi_set_xft.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_bool, ctypes.c_char_p]
 
 
 class dpi:
@@ -45,11 +40,8 @@ class dpi:
         return lib.dpi_cursor_size(value)
 
     @staticmethod
-    def environment(value, function=lib.dpi_environment, **own):
-        env = None
-        for name, text in own.items():
-            env = glib.g_environ_setenv(env, name.encode(), text.encode(), True)
-        env = function(env, value)
+    def environment(value, wayland=False):
+        env = lib.dpi_environment(None, value, wayland)
         result, i = {}, 0
         while env[i] is not None:
             name, _, text = env[i].decode().partition('=')
@@ -58,13 +50,13 @@ class dpi:
         return result
 
     @staticmethod
-    def set_resources(d, value, cleartype=False):
+    def set_xft(d, value, cleartype=False, cursors=None):
         xcb = ctypes.CDLL('libxcb.so.1')
         xcb.xcb_connect.restype = ctypes.c_void_p
         xcb.xcb_disconnect.argtypes = [ctypes.c_void_p]
         d.sync()  # what the test set first, on its own connection
         connection = xcb.xcb_connect(None, None)
-        lib.dpi_set_resources(connection, d.screen().root.id, value, cleartype)
+        lib.dpi_set_xft(connection, d.screen().root.id, value, cleartype, cursors and cursors.encode())
         xcb.xcb_get_input_focus_reply.restype = ctypes.c_void_p
         ctypes.CDLL(None).free(ctypes.c_void_p(xcb.xcb_get_input_focus_reply(
             connection, xcb.xcb_get_input_focus(connection), None)))  # done before the test reads
@@ -146,35 +138,18 @@ class Environment(unittest.TestCase):
             self.assertEqual(dpi.cursor_size(value), size, value)
 
     def test_gtk_whole_factors(self):
-        # XSETTINGS has GTK's factor: with GDK_SCALE, Chromium was four times as large at 192 DPI.
-        self.assertNotIn('GDK_SCALE', dpi.environment(192))
-        for value, scale in ((96, 1), (144, 1), (191, 1), (192, 2), (288, 3)):
-            self.assertEqual(lib.dpi_gtk_scale(value), scale, value)
-        gtk = lib.dpi_gtk_environment  # another XSETTINGS manager runs
-        self.assertNotIn('GDK_SCALE', dpi.environment(144, gtk, A='b'))
-        self.assertEqual(dpi.environment(192, gtk), {'GDK_SCALE': '2', 'GDK_DPI_SCALE': '0.5'})
+        self.assertNotIn('GDK_SCALE', dpi.environment(144))
+        self.assertEqual(dpi.environment(192)['GDK_SCALE'], '2')
+        self.assertEqual(dpi.environment(192)['GDK_DPI_SCALE'], '0.5')
+        self.assertEqual(dpi.environment(288)['GDK_SCALE'], '3')
 
-    def test_qt5(self):
-        self.assertNotIn('QT_ENABLE_HIGHDPI_SCALING', dpi.environment(96))
-        env = dpi.environment(120)
-        self.assertEqual(env['QT_ENABLE_HIGHDPI_SCALING'], '1')
-        self.assertEqual(env['QT_SCALE_FACTOR_ROUNDING_POLICY'], 'PassThrough')
-        # The user's own scaling stays.
-        self.assertNotIn('QT_ENABLE_HIGHDPI_SCALING', dpi.environment(120, QT_SCALE_FACTOR='1.5'))
-        self.assertEqual(dpi.environment(120, QT_ENABLE_HIGHDPI_SCALING='0')['QT_ENABLE_HIGHDPI_SCALING'], '0')
-
-    def test_wayland_output_scale(self):
-        for value, scale in ((72, 1), (96, 1), (120, 1.25), (144, 1.5), (168, 1.75), (192, 2)):
-            self.assertEqual(lib.dpi_output_scale(value), scale, value)
-        self.assertAlmostEqual(lib.dpi_output_scale(110) * 120, 138)  # in 120ths
-
-
-KEYS = ('*VT100.translations:\t#override\\n Ctrl Shift <Key>C: copy-selection(CLIPBOARD)'
-        '\\n Ctrl Shift <Key>V: insert-selection(CLIPBOARD)\\n Shift <Key>Insert: insert-selection(CLIPBOARD)')
+    def test_wayland_leaves_scale_to_outputs(self):
+        self.assertNotIn('GDK_SCALE', dpi.environment(192, wayland=True))
+        self.assertEqual(dpi.environment(192, wayland=True)['XCURSOR_SIZE'], '64')
 
 
 @unittest.skipUnless(os.environ.get('DISPLAY'), 'needs an X display')
-class Resources(unittest.TestCase):
+class XftDpi(unittest.TestCase):
     def test_merge(self):
         from Xlib import Xatom, display
         d = display.Display()
@@ -187,22 +162,27 @@ class Resources(unittest.TestCase):
             return (value.decode() if isinstance(value, bytes) else value).splitlines()
         try:
             root.change_property(atom, Xatom.STRING, 8, b'*customization:\t-color\nXft.dpi:\t96\n')
-            dpi.set_resources(d, 144)
-            self.assertEqual(resources(), ['*customization:\t-color', 'Xft.dpi:\t144', KEYS])
-            dpi.set_resources(d, 120, cleartype=True)
+            dpi.set_xft(d, 144)
+            self.assertEqual(resources(), ['*customization:\t-color', 'Xft.dpi:\t144'])
+            dpi.set_xft(d, 120, cleartype=True)
             self.assertEqual(resources(), ['*customization:\t-color', 'Xft.dpi:\t120', 'Xft.rgba:\trgb',
-                                           'Xft.lcdfilter:\tlcddefault', 'win4wine.cleartype:\t1', KEYS])
+                                           'Xft.lcdfilter:\tlcddefault', 'win4wine.cleartype:\t1'])
             # A later session with standard smoothing on the same server takes them back ...
-            dpi.set_resources(d, 96)
-            self.assertEqual(resources(), ['*customization:\t-color', 'Xft.dpi:\t96', KEYS])
+            dpi.set_xft(d, 96)
+            self.assertEqual(resources(), ['*customization:\t-color', 'Xft.dpi:\t96'])
+            # The cursor theme, which Qt 6 reads only here, in place of the user's; a session without one
+            # takes back only what an earlier session set.
+            dpi.set_xft(d, 96, cursors='win4wine-vista')
+            self.assertEqual(resources()[1:], ['Xft.dpi:\t96', 'Xcursor.theme:\twin4wine-vista', 'Xcursor.size:\t32'])
+            dpi.set_xft(d, 96)
+            self.assertNotIn('Xcursor.theme:\twin4wine-vista', resources())
+            root.change_property(atom, Xatom.STRING, 8, b'Xcursor.theme:\tAdwaita\n')
+            dpi.set_xft(d, 96)
+            self.assertIn('Xcursor.theme:\tAdwaita', resources())
             # ... but not the user's own.
             root.change_property(atom, Xatom.STRING, 8, b'Xft.rgba:\tbgr\n')
-            dpi.set_resources(d, 96)
-            self.assertEqual(resources(), ['Xft.rgba:\tbgr', 'Xft.dpi:\t96', KEYS])
-            # The user's own keys for xterm stay, and ours are not added.
-            root.change_property(atom, Xatom.STRING, 8, b'*VT100.translations:\t#override\n')
-            dpi.set_resources(d, 96)
-            self.assertEqual(resources(), ['*VT100.translations:\t#override', 'Xft.dpi:\t96'])
+            dpi.set_xft(d, 96)
+            self.assertEqual(resources(), ['Xft.rgba:\tbgr', 'Xft.dpi:\t96'])
         finally:
             if saved:
                 root.change_property(atom, Xatom.STRING, 8, saved.value)
