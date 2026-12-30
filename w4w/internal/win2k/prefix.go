@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,9 +14,9 @@ import (
 	"time"
 
 	"win4wine/w4w/internal/exit"
-	"win4wine/w4w/internal/files"
-	"win4wine/w4w/internal/jsonfile"
-	"win4wine/w4w/internal/samefile"
+	"win4wine/w4w/internal/pyjson"
+	"win4wine/w4w/internal/pypath"
+	"win4wine/w4w/internal/pystr"
 	"win4wine/w4w/internal/shellprefix"
 	"win4wine/w4w/internal/textenc"
 	"win4wine/w4w/internal/win2kdefaults"
@@ -44,10 +43,11 @@ func newPrefix(path, wine, lang string) *prefix {
 	if p, err := exec.LookPath(wine); err == nil {
 		found = p
 	}
-	resolved := files.ResolveExisting(found)
+	resolved, err := pypath.ResolveStrict(found)
+	must(err)
 	locale, ok := locales[lang]
 	if !ok {
-		panic(fmt.Errorf("unknown: %q", lang))
+		panic(fmt.Errorf("KeyError: %s", pystr.Repr(lang)))
 	}
 	debug, ok := os.LookupEnv("WINEDEBUG")
 	if !ok {
@@ -178,7 +178,7 @@ func (p *prefix) seedQuickLaunch() {
 	if _, ok := registryValues(registry, streams)["Taskbar"]; ok {
 		return
 	}
-	helper := filepath.Join(winerun.Root(), ".local/bridge/win2k-defaults.exe")
+	helper := pypath.Join(winerun.Root(), ".local/bridge/win2k-defaults.exe")
 	env := winerun.Env(p.env, "WINEDLLOVERRIDES=explorer=b;w2k-explorer=n;mscoree,mshtml=;uxtheme=b")
 	env = winerun.Unset(env, "WIN4WINE_SESSION_REQUEST")
 	p.flush()
@@ -198,28 +198,28 @@ func (p *prefix) seedQuickLaunch() {
 // placeFiles is place_files.
 func (p *prefix) placeFiles() {
 	win2k := filepath.Join(p.path, "drive_c/win2k")
-	bridge := filepath.Join(winerun.Root(), ".local/bridge")
-	if files.IsFile(filepath.Join(bridge, "xptray.exe")) {
+	bridge := pypath.Join(winerun.Root(), ".local/bridge")
+	if isFile(filepath.Join(bridge, "xptray.exe")) {
 		place(filepath.Join(bridge, "xptray.exe"), filepath.Join(win2k, "xptray.exe"))
 	}
 	// Users and Passwords over the Linux users, as XP's User Accounts:
-	// Wine's netapi32 passes them to the provider (Wine patch netapi32-local-accounts), which
+	// Wine's netapi32 passes them to the provider (Wine patch 0272), which
 	// asks the "account" helper beside it. The applet runs in the 32-bit
 	// rundll32, so the provider is the 32-bit build.
 	for _, h := range binHelpers {
-		if files.IsFile(filepath.Join(bridge, h[0])) {
+		if isFile(filepath.Join(bridge, h[0])) {
 			place(filepath.Join(bridge, h[0]), filepath.Join(win2k, "bin", h[1]))
 		}
 	}
 	for _, name := range []string{"account", "smb-connect", "smb-share"} {
-		if path := filepath.Join(win2k, "bin", name); files.IsFile(path) {
+		if path := filepath.Join(win2k, "bin", name); isFile(path) {
 			must(os.Chmod(path, 0o755))
 		}
 	}
 	// Not hosted on its own any more: rundll32 runs the applets in
-	// win2k-rundll32.exe (Wine patch rundll32-shell32-entry-points).
-	files.Remove(filepath.Join(win2k, "win2k-system.exe"))
-	if rundll := filepath.Join(p.system(), "rundll32.exe"); files.IsFile(rundll) {
+	// win2k-rundll32.exe (Wine patch 0361).
+	unlinkMissingOK(filepath.Join(win2k, "win2k-system.exe"))
+	if rundll := filepath.Join(p.system(), "rundll32.exe"); isFile(rundll) {
 		place(rundll, filepath.Join(win2k, "win2k-rundll32.exe"))
 	}
 	native := filepath.Join(win2k, "native")
@@ -235,12 +235,12 @@ func (p *prefix) placeFiles() {
 	}
 	names = append(append(names, "logon.scr"), screenSavers...)
 	for _, name := range names {
-		if files.IsFile(filepath.Join(native, name)) {
+		if isFile(filepath.Join(native, name)) {
 			place(filepath.Join(native, name), filepath.Join(p.system(), name))
 		}
 	}
 	for _, name := range moduleStems() {
-		if files.IsFile(filepath.Join(native, name+".dll")) {
+		if isFile(filepath.Join(native, name+".dll")) {
 			place(filepath.Join(native, name+".dll"), filepath.Join(p.system(), name+".dll"))
 		}
 	}
@@ -274,8 +274,8 @@ func (p *prefix) deactivateTheme(check bool) {
 		p.runUnchecked("reg", "delete", manager, "/v", name, "/f")
 	}
 	p.runUnchecked("reg", "delete", manager+`\Control Panel\Colors`, "/f")
-	helper := filepath.Join(winerun.Root(), ".local/bridge/theme-settings.exe")
-	if !files.IsFile(helper) {
+	helper := pypath.Join(winerun.Root(), ".local/bridge/theme-settings.exe")
+	if !isFile(helper) {
 		if check {
 			panic(exit.Fail("Missing %s: run the bridge build first", helper))
 		}
@@ -311,11 +311,6 @@ func (p *prefix) windowMetrics(overwrite bool) {
 			p.sz(key, m[0], m[1])
 		}
 	}
-	// The DPI that the fonts below are for: themeui.dll scales them at logon
-	// when the screen's DPI is another, and not at all without the value.
-	if overwrite || !p.regValuePresent(key, "AppliedDPI", 0) {
-		p.reg(key, "AppliedDPI", "96", "REG_DWORD")
-	}
 	face := uiFonts[p.lang]
 	height := int32(-11)
 	if p.lang == "ja" {
@@ -323,17 +318,23 @@ func (p *prefix) windowMetrics(overwrite bool) {
 	}
 	for _, f := range fonts {
 		if overwrite || !p.regValuePresent(key, f.Name, 0) {
-			p.reg(key, f.Name, logfont(height, f.Weight, face), "REG_BINARY")
+			weight := f.Weight
+			if p.lang != "ja" && strings.HasSuffix(f.Name, "CaptionFont") {
+				weight = 700
+			}
+			p.reg(key, f.Name, logfont(height, weight, face), "REG_BINARY")
 		}
 	}
 }
 
 var schemeLine = regexp.MustCompile(`^` + space + `+(.+?)` + space + `+REG_BINARY` + space + `+([0-9A-Fa-f]+)` + space + `*$`)
 
-// fromhex is the bytes that the hexadecimal TEXT gives.
+// fromhex is bytes.fromhex of hex digits.
 func fromhex(text string) []byte {
 	data, err := hex.DecodeString(text)
-	must(err)
+	if err != nil {
+		panic(fmt.Errorf("ValueError: non-hexadecimal number found in fromhex() arg at position %d", len(text)-1))
+	}
 	return data
 }
 
@@ -359,7 +360,7 @@ func (p *prefix) schemeFonts() {
 	tahoma := append(textenc.UTF16LEBytes("Tahoma"), 0, 0)
 	face := textenc.UTF16LEBytes(uiFonts["ja"])
 	face = append(face, make([]byte, 64-len(face))...)
-	for _, line := range textenc.Lines(textenc.Universal(textenc.CP932(out))) {
+	for _, line := range pystr.SplitLines(textenc.Universal(textenc.CP932(out))) {
 		m := schemeLine.FindStringSubmatch(line)
 		if m == nil {
 			continue
@@ -474,7 +475,7 @@ func (p *prefix) windowsSkeleton() {
 	windows := filepath.Join(p.path, "drive_c/windows")
 	for _, name := range []string{"globalization", "logs", "performance", "resources", "twain_64"} {
 		target := filepath.Join(windows, name)
-		if files.IsDir(target) && len(files.List(target)) == 0 {
+		if isDir(target) && emptyDir(target) {
 			must(os.Remove(target))
 		}
 	}
@@ -501,7 +502,7 @@ func (p *prefix) classKeys() {
 		if c.Icon == "" && c.Installer == "" && c.Pages == "" && !p.regValuePresent(key, "Class", 0) {
 			name, ok := classNames[c.GUID]
 			if !ok {
-				panic(fmt.Errorf("unknown: %q", c.GUID))
+				panic(fmt.Errorf("KeyError: %s", pystr.Repr(c.GUID)))
 			}
 			p.sz(key, "Class", name)
 		}
@@ -534,20 +535,27 @@ var templateName = regexp.MustCompile(`^[0-9]{4,40}$`)
 // webview installs the media's HTML engine beside the 32-bit Explorer
 // executable.
 func (p *prefix) webview(assets string, fresh, refresh bool) {
-	webFiles := []string{filepath.Join(assets, "resources/mshtml.dll"), filepath.Join(assets, "webview/mshtml.tlb")}
+	files := []string{pypath.Join(assets, "resources/mshtml.dll"), pypath.Join(assets, "webview/mshtml.tlb")}
 	for _, name := range webviewDlls {
-		webFiles = append(webFiles, filepath.Join(assets, "webview", name+".dll"))
+		files = append(files, pypath.Join(assets, "webview", name+".dll"))
 	}
-	for _, source := range webFiles {
-		if !files.IsFile(source) {
+	for _, source := range files {
+		if !isFile(source) {
 			return
 		}
 	}
-	templates, _ := jsonfile.Read(filepath.Join(assets, "media.json"))["webview_templates"].(jsonfile.Object)
-	valid := len(templates) > 0
-	for name, size := range templates {
-		n, _ := size.(float64)
-		valid = valid && templateName.MatchString(name) && n > 0 && n <= math.MaxUint32 && n == math.Trunc(n)
+	templates, isObj := object(loadJSON(pypath.Join(assets, "media.json")), "media").Get("webview_templates")
+	tmpl, ok := templates.(*pyjson.Object)
+	valid := isObj && ok && tmpl.Len() > 0
+	if valid {
+		for _, name := range tmpl.Keys() {
+			size, _ := tmpl.Get(name)
+			n, isInt := intNumber(size)
+			if !templateName.MatchString(name) || !isInt || n.Sign() <= 0 || n.Cmp(bigU32) > 0 {
+				valid = false
+				break
+			}
+		}
 	}
 	if !valid {
 		panic(errors.New("Missing or invalid Web View template registry. Extract the Windows 2000 media again."))
@@ -556,21 +564,21 @@ func (p *prefix) webview(assets string, fresh, refresh bool) {
 	folder := filepath.Join(p.path, "drive_c/win2k")
 	stamp := filepath.Join(folder, ".webview-installed")
 	pending := filepath.Join(folder, ".webview-pending")
-	installed := files.IsFile(stamp)
+	installed := isFile(stamp)
 	changed := false
-	for _, source := range webFiles {
+	for _, source := range files {
 		target := filepath.Join(folder, filepath.Base(source))
-		if !files.IsFile(target) || !samefile.Same(source, target) {
+		if !isFile(target) || !sameFile(source, target) {
 			changed = true
 			break
 		}
 	}
-	if installed && !(changed || refresh || files.IsFile(pending)) {
+	if installed && !(changed || refresh || isFile(pending)) {
 		return
 	}
 
 	touch(pending)
-	for _, source := range webFiles {
+	for _, source := range files {
 		place(source, filepath.Join(folder, filepath.Base(source)))
 	}
 	// The COM registration belongs to this dedicated prefix. Only the
@@ -600,8 +608,9 @@ func (p *prefix) webview(assets string, fresh, refresh bool) {
 	}
 	p.run(`C:\windows\syswow64\regsvr32.exe`, "/s", `C:\windows\system32\webvw.dll`)
 	key := `HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\TemplateRegistry`
-	for digest, size := range templates {
-		p.regView(key, digest, jsonfile.Show(size), "REG_DWORD", 32)
+	for _, digest := range tmpl.Keys() {
+		size, _ := tmpl.Get(digest)
+		p.regView(key, digest, pyStr(size), "REG_DWORD", 32)
 	}
 	// Register the native filter that supplies a folder's name and path to
 	// its .htt template before the HTML engine reads the document.
@@ -630,14 +639,13 @@ func (p *prefix) webview(assets string, fresh, refresh bool) {
 	// generated by the previous integration candidate.
 	withoutWebView := picturesINI(false)
 	profiles := filepath.Join(p.path, "drive_c/Documents and Settings")
-	if files.IsDir(profiles) {
-		for _, path := range files.List(profiles) {
-			name := filepath.Base(path)
+	if isDir(profiles) {
+		for _, name := range listDir(profiles) {
 			ini := filepath.Join(profiles, name, "My Documents/My Pictures/desktop.ini")
-			if !files.Exists(ini) && !files.IsSymlink(ini) {
+			if !exists(ini) && !isSymlink(ini) {
 				continue
 			}
-			if files.IsFile(ini) && !files.IsSymlink(ini) {
+			if isFile(ini) && !isSymlink(ini) {
 				data, err := os.ReadFile(ini)
 				must(err)
 				if string(data) == string(withoutWebView) {
@@ -654,10 +662,10 @@ func (p *prefix) webview(assets string, fresh, refresh bool) {
 			flag = "--web-view"
 		}
 		p.runWith(runOpts{env: winerun.Env(p.env, "WINEDLLOVERRIDES=mscoree,mshtml=;shell32,shlwapi=n,b")},
-			filepath.Join(winerun.Root(), ".local/bridge/win2k-defaults.exe"), flag)
+			pypath.Join(winerun.Root(), ".local/bridge/win2k-defaults.exe"), flag)
 	}
 	touch(stamp)
-	files.Remove(pending)
+	unlinkMissingOK(pending)
 }
 
 // installDefaults is win2k_defaults.install(self, assets).

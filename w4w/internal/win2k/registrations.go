@@ -2,19 +2,32 @@ package win2k
 
 import (
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"win4wine/w4w/internal/files"
-	"win4wine/w4w/internal/jsonfile"
+	"win4wine/w4w/internal/pyjson"
+	"win4wine/w4w/internal/pypath"
+	"win4wine/w4w/internal/pystr"
 	"win4wine/w4w/internal/textenc"
 	"win4wine/w4w/internal/winerun"
 	"win4wine/w4w/internal/xpnetwork"
 )
 
+var bigU32 = big.NewInt(0xffffffff)
+
 const regsvr32 = `C:\windows\syswow64\regsvr32.exe`
+
+// labelValue is LABELS.get(KEY): the value and whether it is there.
+func labelValue(labels *pyjson.Object, key string) (string, bool) {
+	v, ok := labels.Get(key)
+	if !ok || v == nil {
+		return "", false
+	}
+	return pyStr(v), true
+}
 
 // currentValue is registrations()'s current_value: a REG_SZ value as
 // Wine's reg tool shows it, or ok false (None).
@@ -26,10 +39,10 @@ func (p *prefix) currentValue(key, name string, view int) (string, bool) {
 	if status != 0 {
 		return "", false
 	}
-	for _, line := range textenc.Lines(textenc.UTF8Replace(out)) {
-		parts := strings.SplitN(line, "REG_SZ", 2)
-		if len(parts) == 2 && strings.TrimSpace(parts[0]) == name {
-			return strings.TrimSpace(parts[1]), true
+	for _, line := range pystr.SplitLines(textenc.UTF8Replace(out)) {
+		parts := pystr.SplitN(line, "REG_SZ", 1)
+		if len(parts) == 2 && pystr.Strip(parts[0]) == name {
+			return pystr.Strip(parts[1]), true
 		}
 	}
 	return "", false
@@ -42,16 +55,47 @@ func (p *prefix) regsvr(path string) {
 	parts := strings.Split(strings.ReplaceAll(path[3:], `\`, "/"), "/")
 	// A 32-bit regsvr32 resolves C:\windows\system32 to the syswow64
 	// copies, so that is the file whose presence adopts the component.
-	if len(parts) >= 2 && strings.ToLower(parts[0]) == "windows" && strings.ToLower(parts[1]) == "system32" {
+	if len(parts) >= 2 && pystr.Lower(parts[0]) == "windows" && pystr.Lower(parts[1]) == "system32" {
 		parts[1] = "syswow64"
 	}
 	// The media's file names are not always in the case the lists use
 	// (IEINFO5.OCX), and the host file system is case-sensitive where Wine
 	// is not, so resolve each component case-insensitively.
-	local := files.Find(filepath.Join(p.path, "drive_c"), strings.Join(parts, "/"))
-	if files.IsFile(local) {
+	local := filepath.Join(p.path, "drive_c")
+	for _, part := range parts {
+		if !isDir(local) {
+			break
+		}
+		entries := map[string]string{}
+		for _, name := range listDir(local) {
+			entries[pystr.Lower(name)] = name
+		}
+		name, ok := entries[pystr.Lower(part)]
+		if !ok {
+			name = part
+		}
+		local = pypath.Join(local, name)
+	}
+	if isFile(local) {
 		p.run(regsvr32, "/s", path)
 	}
+}
+
+// consoleFont drops, once, the font that Wine's console chose and saved by
+// itself before it offered the bitmap fonts of Windows 2000 (Wine 0441):
+// without a font it starts with those. Another font is the user's.
+func (p *prefix) consoleFont() {
+	const marker = "Win4WineRasterFonts"
+	values := registryValues(filepath.Join(p.path, "user.reg"), "Console")
+	if _, done := values[marker]; done {
+		return
+	}
+	if values["FaceName"] == `"Courier New"` && values["FontSize"] == "dword:00100008" {
+		for _, name := range []string{"FaceName", "FontSize", "FontFamily"} {
+			p.run("reg", "delete", `HKCU\Console`, "/v", name, "/f")
+		}
+	}
+	p.sz(`HKCU\Console`, marker, "1")
 }
 
 // registrations is what a Wine update of the prefix rewrites or a locale
@@ -59,6 +103,7 @@ func (p *prefix) regsvr(path string) {
 func (p *prefix) registrations(assets string) {
 	p.deactivateTheme(false)
 	p.windowMetrics(false)
+	p.consoleFont()
 	p.visualEffects(false)
 	p.installDefaults(assets)
 	p.schemeFonts()
@@ -275,8 +320,7 @@ func (p *prefix) applicationRegistrations(assets string) {
 		p.sz32(tkey, "param", t[3])
 	}
 	// Disk Cleanup's handlers use the strings from their own registration resources.
-	// An extraction of an earlier version may lack them.
-	labels, _ := jsonfile.Read(filepath.Join(assets, "media.json"))["shell_labels"].(jsonfile.Object)
+	labels := getObject(object(loadJSON(pypath.Join(assets, "media.json")), "media"), "shell_labels")
 	// The security zones' names and descriptions as urlmon.dll's
 	// registration writes them (Wine's are English): folder windows show the
 	// zone in the status bar, Internet Options lists them.
@@ -287,9 +331,9 @@ func (p *prefix) applicationRegistrations(assets string) {
 			view int
 		}{{"HKCU", 0}, {"HKLM", 32}, {"HKLM", 64}} {
 			for _, vl := range [][2]string{{"DisplayName", "name_" + name}, {"Description", "desc_" + name}} {
-				label, _ := labels[vl[1]]
-				if label != nil && label != "" {
-					p.regView(fmt.Sprintf(`%s\%s\%d`, rv.root, zones, zone), vl[0], jsonfile.Show(label), "REG_SZ", rv.view)
+				label, _ := labels.Get(vl[1])
+				if truthy(label) {
+					p.regView(fmt.Sprintf(`%s\%s\%d`, rv.root, zones, zone), vl[0], pyStr(label), "REG_SZ", rv.view)
 				}
 			}
 		}
@@ -302,7 +346,7 @@ func (p *prefix) applicationRegistrations(assets string) {
 	}
 	fixed := func(name, data, kind string) plant { return plant{name, data, true, kind} }
 	label := func(name, key string) plant {
-		v, ok := labels[key].(string)
+		v, ok := labelValue(labels, key)
 		return plant{name, v, ok, "REG_SZ"}
 	}
 	for _, sub := range []struct {
@@ -471,7 +515,7 @@ func (p *prefix) applicationRegistrations(assets string) {
 	// registration and a data-only module extracted from the local media.
 	ieKey := `HKCR\CLSID\{871C5380-42A0-1069-A2EA-08002B30309D}`
 	p.runUnchecked("reg", "delete", ieKey, "/ve", "/f", "/reg:32")
-	if files.IsFile(filepath.Join(p.path, "drive_c/win2k/res/mshtml-win2k.dll")) {
+	if isFile(filepath.Join(p.path, "drive_c/win2k/res/mshtml-win2k.dll")) {
 		p.sz32(ieKey+`\DefaultIcon`, ve, `C:\win2k\res\mshtml-win2k.dll,0`)
 	}
 	p.runUnchecked("reg", "delete", ieKey+`\ShellFolder`, "/ve", "/f", "/reg:32")
@@ -480,11 +524,11 @@ func (p *prefix) applicationRegistrations(assets string) {
 	p.regView(ieKey+`\ShellFolder`, "Attributes", dec(0x00000024), "REG_DWORD", 32)
 	p.sz32(ieKey+`\ShellFolder`, "HideAsDeletePerUser", "")
 	p.sz32(ieKey+`\ShellFolder`, "HideFolderVerbs", "")
-	if v, ok := labels["theinternet_it"]; ok {
-		p.sz32(ieKey, "InfoTip", jsonfile.Show(v))
+	if v, ok := labels.Get("theinternet_it"); ok {
+		p.sz32(ieKey, "InfoTip", pyStr(v))
 	}
-	if v, ok := labels["menu_openhomepage"]; ok {
-		p.sz32(ieKey+`\shell\OpenHomePage`, ve, jsonfile.Show(v))
+	if v, ok := labels.Get("menu_openhomepage"); ok {
+		p.sz32(ieKey+`\shell\OpenHomePage`, ve, pyStr(v))
 	}
 	p.regView(ieKey+`\shell\OpenHomePage\Command`, ve, `"C:\Program Files\Internet Explorer\iexplore.exe"`, "REG_EXPAND_SZ", 32)
 	// Folders open in Windows 2000's explorer; a new process hands the
@@ -582,7 +626,7 @@ func (p *prefix) applicationRegistrations(assets string) {
 	// The Sharing tab of folders and drives (ntshrui.dll, native in Explorer
 	// only: Wine has a builtin of the name), which shares through Samba
 	// (session/smb-share.c).
-	if files.IsFile(filepath.Join(p.system(), "ntshrui.dll")) {
+	if isFile(filepath.Join(p.system(), "ntshrui.dll")) {
 		p.sz(`HKCU\Software\Wine\DllOverrides`, "ntshrui", "builtin")
 		p.sz(`HKCU\Software\Wine\AppDefaults\w2k-explorer.exe\DllOverrides`, "ntshrui", "native")
 		approved := `HKLM\Software\Microsoft\Windows\CurrentVersion\Shell Extensions\Approved`
@@ -719,11 +763,11 @@ func (p *prefix) panelRegistrations() {
 }
 
 // inputDevices is input_devices: the Hardware tab's mice and keyboards
-// (Wine patch setupapi-input-devices), as in XP.
+// (Wine 0366), as in XP.
 func (p *prefix) inputDevices(assets string) {
-	setup := filepath.Join(assets, "setup")
+	setup := pypath.Join(assets, "setup")
 	for _, name := range inputInfs {
-		if files.IsFile(filepath.Join(setup, name)) {
+		if isFile(filepath.Join(setup, name)) {
 			place(filepath.Join(setup, name), filepath.Join(p.path, "drive_c/windows/inf/win4wine", name))
 		}
 	}
@@ -757,9 +801,9 @@ func (p *prefix) networkConnections(assets string) {
 	policies := `Software\Policies\Microsoft\Windows\Network Connections`
 	p.reg(`HKLM\`+policies, "NC_ShowSharedAccessUi", "0", "REG_DWORD")
 	p.reg(`HKCU\`+policies, "NC_NewConnectionWizard", "0", "REG_DWORD")
-	setup := filepath.Join(assets, "setup")
+	setup := pypath.Join(assets, "setup")
 	for _, name := range networkInfs {
-		if !files.IsFile(filepath.Join(setup, name)) {
+		if !isFile(filepath.Join(setup, name)) {
 			return
 		}
 	}

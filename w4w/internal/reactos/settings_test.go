@@ -3,7 +3,6 @@ package reactos
 import (
 	"bytes"
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 	"testing"
 
 	"win4wine/w4w/internal/exit"
-	"win4wine/w4w/internal/files"
 	"win4wine/w4w/internal/shellprefix"
 	"win4wine/w4w/internal/testkit"
 	"win4wine/w4w/internal/textenc"
@@ -26,7 +24,7 @@ func reactosAssets(t *testing.T, file string) string {
 	if assets == "" {
 		assets = filepath.Join("..", "..", "..", ".local/assets-reactos")
 	}
-	if !files.IsFile(filepath.Join(assets, file)) {
+	if !shellprefix.IsFile(filepath.Join(assets, file)) {
 		t.Skipf("no %s (set W4W_REACTOS_ASSETS to `w4w extract-reactos`'s output)", filepath.Join(assets, file))
 	}
 	return assets
@@ -76,40 +74,6 @@ func TestInfSectionValues(t *testing.T) {
 }
 
 // Volume Control shows the master line once; a choice of the user's stays.
-func TestVolumeLines(t *testing.T) {
-	p, wine := fakePrefix(t, "en")
-	p.volumeLines()
-	calls := wine.Calls(t)
-	if len(calls) != 1 {
-		t.Fatalf("%d runs", len(calls))
-	}
-	args := calls[0].Args
-	key := args[2]
-	if args[0] != "reg" || args[1] != "add" || !strings.HasPrefix(key, `HKCU\`) ||
-		!strings.HasSuffix(key, `\PulseAudio Output\Master Volume`) {
-		t.Fatalf("%q", args)
-	}
-	if testkit.Value(args, "/v") != "LineStates" || testkit.Value(args, "/t") != "REG_BINARY" {
-		t.Errorf("%q", args)
-	}
-	data, err := hex.DecodeString(testkit.Value(args, "/d"))
-	if err != nil || len(data) != 4+128 {
-		t.Fatalf("data %q", testkit.Value(args, "/d"))
-	}
-	if binary.LittleEndian.Uint32(data) != 0 {
-		t.Error("not shown")
-	}
-	if name := strings.TrimRight(textenc.UTF16LE(data[4:]), "\x00"); name != "Master Volume" {
-		t.Errorf("line %q", name)
-	}
-	appendFile(t, filepath.Join(p.Path, "user.reg"), "\n["+strings.ReplaceAll(key[5:], `\`, `\\`)+"] 1\n")
-	wine.Reset(t)
-	p.volumeLines()
-	if calls := wine.Calls(t); len(calls) != 0 {
-		t.Errorf("the user's choice written over: %q", calls)
-	}
-}
-
 // placeSettingsFixture: ReactOS's settings dialogs in ASSETS, and Wine's
 // 32-bit w32time.dll beside bin/wine, as an installed Wine has it.
 func placeSettingsFixture(t *testing.T) (*prefix, string) {
@@ -149,7 +113,7 @@ func TestPlaceSettingsNewPrefix(t *testing.T) {
 	if got := readString(t, filepath.Join(p.system(), "timedate.cpl")); got != "ReactOS timedate" {
 		t.Errorf("timedate.cpl %q", got)
 	}
-	if files.Exists(filepath.Join(p.system(), "w32time.dll")) {
+	if shellprefix.Exists(filepath.Join(p.system(), "w32time.dll")) {
 		t.Error("ReactOS's w32time.dll is placed")
 	}
 }
@@ -268,25 +232,8 @@ func TestFileTypes(t *testing.T) {
 	p.registerFileTypes(assets)
 	regs := imported(t, wine)
 	if len(regs) != 1 || !strings.Contains(regs[0], `CLASSES_ROOT\.txt]`) || strings.Contains(regs[0], "batfile") ||
-		!strings.Contains(regs[0], `@="C:\\reactos\\apps\\mspaint.exe \"%1\""`) ||
-		!strings.Contains(regs[0], "\n[HKEY_CLASSES_ROOT\\Applications\\notepad.exe\\shell\\open\\command]\r\n@=\"C:") {
+		!strings.Contains(regs[0], `@="C:\\reactos\\apps\\mspaint.exe \"%1\""`) {
 		t.Errorf("%q", regs)
-	}
-}
-
-// A name in a program that the prefix lacks is written out; one in shell32 is
-// ReactOS's own.
-func TestTypeNames(t *testing.T) {
-	hivecls := "[AddReg]\r\nHKCR,\"exefile\",\"\",0x00000000,\"Application\"\r\n" +
-		"HKCR,\"exefile\",\"FriendlyTypeName\",0x00000000,\"@shell32.dll,-208\"\r\n"
-	types := "[HKEY_CLASSES_ROOT\\txtfile]\r\n@=\"Text Document\"\r\n\r\n"
-	want := "[HKEY_CLASSES_ROOT\\exefile]\r\n\"FriendlyTypeName\"=\"@shell32.dll,-208\"\r\n\r\n" +
-		"[HKEY_CLASSES_ROOT\\txtfile]\r\n\"FriendlyTypeName\"=-\r\n"
-	if got := typeNames(hivecls, types, "", "en"); got != want+"\r\n" {
-		t.Errorf("%q", got)
-	}
-	if got := typeNames(hivecls, "", `"friendlytypename"=str(2):"@%systemroot%\\system32\\notepad.exe,-512"`, "ja"); got != want+"@=\"テキスト文書\"\r\n\r\n" {
-		t.Errorf("%q", got)
 	}
 }
 

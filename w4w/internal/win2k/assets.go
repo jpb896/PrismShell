@@ -3,19 +3,47 @@ package win2k
 import (
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"win4wine/w4w/internal/exit"
-	"win4wine/w4w/internal/files"
-	"win4wine/w4w/internal/jsonfile"
-	"win4wine/w4w/internal/samefile"
+	"win4wine/w4w/internal/pyjson"
+	"win4wine/w4w/internal/pypath"
+	"win4wine/w4w/internal/pystr"
 	"win4wine/w4w/internal/textenc"
-	"win4wine/w4w/internal/xputil"
 )
+
+// jsonRepr is repr() of a JSON value as Python holds it.
+func jsonRepr(v any) string {
+	switch x := v.(type) {
+	case string:
+		return pystr.Repr(x)
+	case nil:
+		return "None"
+	case bool:
+		if x {
+			return "True"
+		}
+		return "False"
+	case []any:
+		items := make([]string, len(x))
+		for i, item := range x {
+			items[i] = jsonRepr(item)
+		}
+		return "[" + strings.Join(items, ", ") + "]"
+	case *pyjson.Object:
+		items := make([]string, 0, x.Len())
+		for _, k := range x.Keys() {
+			value, _ := x.Get(k)
+			items = append(items, pystr.Repr(k)+": "+jsonRepr(value))
+		}
+		return "{" + strings.Join(items, ", ") + "}"
+	}
+	return pyStr(v)
+}
 
 func isMediaName(part string) bool {
 	return len(part) == 5 && strings.EqualFold(part, "media") && utf8.ValidString(part)
@@ -32,20 +60,56 @@ func requiredMediaPaths(assets string) []string {
 	inventory := filepath.Join(assets, "manifest.json")
 	paths, err := mediaInventory(assets, inventory)
 	if err != nil {
+		var message string
+		var decode *textenc.DecodeError
+		switch {
+		case errors.As(err, &decode):
+			message = decode.Error()
+		default:
+			message = exit.OSError(err)
+		}
 		panic(exit.Fail("Required media inventory cannot be read or is invalid: %s\n  %s\nThe extract and prefix cannot be declared complete.",
-			inventory, err))
+			inventory, message))
 	}
 	return paths
 }
 
-func mediaInventory(assets, inventory string) ([]string, error) {
-	list, err := jsonfile.Load[[]struct{ Name string }](inventory)
+func mediaInventory(assets, inventory string) (paths []string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if e, ok := r.(*textenc.DecodeError); ok {
+				err = e
+				return
+			}
+			panic(r)
+		}
+	}()
+	data, err := os.ReadFile(inventory)
 	if err != nil {
 		return nil, err
 	}
+	if !utf8.Valid(data) {
+		return nil, fmt.Errorf("'utf-8' codec can't decode %s", inventory)
+	}
+	document, err := pyjson.Loads(data)
+	if err != nil {
+		return nil, err
+	}
+	list, ok := document.([]any)
+	if !ok {
+		return nil, errors.New("expected a list of objects with asset-relative names")
+	}
 	var media, desktop []string
 	for _, entry := range list {
-		name := entry.Name
+		obj, ok := entry.(*pyjson.Object)
+		var name string
+		if ok {
+			v, _ := obj.Get("name")
+			name, ok = v.(string)
+		}
+		if !ok {
+			return nil, fmt.Errorf("expected an object with a name: %s", jsonRepr(entry))
+		}
 		// Check the inventory's path syntax before selecting its media
 		// entries, so malformed paths cannot silently hide a media member.
 		parts := strings.Split(name, "/")
@@ -56,17 +120,17 @@ func mediaInventory(assets, inventory string) ([]string, error) {
 			}
 		}
 		if bad {
-			return nil, fmt.Errorf("invalid asset-relative inventory path: %q", name)
+			return nil, fmt.Errorf("invalid asset-relative inventory path: %s", pystr.Repr(name))
 		}
 		if isMediaName(parts[0]) {
 			if parts[0] != "media" || len(parts) != 2 {
-				return nil, fmt.Errorf("expected media/<filename>: %q", name)
+				return nil, fmt.Errorf("expected media/<filename>: %s", pystr.Repr(name))
 			}
 			media = append(media, assets+"/"+name)
 		} else if parts[0] == "desktop" {
 			if !(len(parts) == 2 && parts[1] == "patterns.json") &&
 				(len(parts) != 3 || (parts[1] != "bitmaps" && parts[1] != "wallpaper")) {
-				return nil, fmt.Errorf("invalid desktop asset path: %q", name)
+				return nil, fmt.Errorf("invalid desktop asset path: %s", pystr.Repr(name))
 			}
 			desktop = append(desktop, assets+"/"+name)
 		}
@@ -99,17 +163,27 @@ var appInfs = []string{"mplayer2.inf", "intl.inf", "layout.inf", "font.inf"}
 // the corresponding installed locations instead; extract metadata has no
 // installed counterpart.
 func requiredAssetPaths(assets, dest string) []string {
-	assets = filepath.Clean(assets)
+	assets = pypath.Clean(assets)
 	paths := []string{assets + "/media.json", assets + "/windows/explorer.exe",
 		assets + "/resources/user32.dll", assets + "/windows/welcome.exe",
 		assets + "/system32-com/comexp.msc"}
-	media, _ := jsonfile.Load[jsonfile.Object](assets + "/media.json")
-	language := media["lang"]
-	if version, _ := media["extract_version"].(float64); version >= 31 {
+	var extractVersion any = int64(0)
+	var language any
+	if v, err := pyjson.Load(assets + "/media.json"); err == nil {
+		if media, ok := v.(*pyjson.Object); ok {
+			if ev, ok := media.Get("extract_version"); ok {
+				extractVersion = ev
+			}
+			language, _ = media.Get("lang")
+		}
+	}
+	if n, ok := intNumber(extractVersion); ok && n.Cmp(big.NewInt(31)) >= 0 {
+		paths = append(paths, assets+"/resources/setupapi.dll")
+	} else if n, ok := extractVersion.(int64); ok && n >= 31 {
 		paths = append(paths, assets+"/resources/setupapi.dll")
 	}
 	for _, name := range fontFiles {
-		if lang, ok := language.(string); ok && lang == "en" && slices.Contains(japaneseFonts, name) {
+		if lang, ok := language.(string); ok && lang == "en" && contains(japaneseFonts, name) {
 			continue
 		}
 		paths = append(paths, assets+"/fonts/"+name)
@@ -137,7 +211,7 @@ func requiredAssetPaths(assets, dest string) []string {
 	if dest == "" {
 		return paths
 	}
-	root := filepath.Join(dest, "drive_c")
+	root := pypath.Join(dest, "drive_c")
 	var installed []string
 	for _, path := range paths {
 		relative := strings.TrimPrefix(path, assets+"/")
@@ -162,7 +236,7 @@ func requiredAssetPaths(assets, dest string) []string {
 				target += "/Web/Wallpaper"
 			}
 			target += "/" + rest[1]
-		case group == "system32" && slices.Contains(appInfs, rest[0]):
+		case group == "system32" && contains(appInfs, rest[0]):
 			target = root + "/windows/inf/" + rest[0]
 		default:
 			directory, ok := map[string]string{
@@ -175,13 +249,22 @@ func requiredAssetPaths(assets, dest string) []string {
 				"program-files": "Program Files",
 			}[group]
 			if !ok {
-				panic(fmt.Errorf("unknown: %q", group))
+				panic(fmt.Errorf("KeyError: %s", pystr.Repr(group)))
 			}
 			target = root + "/" + directory + "/" + strings.Join(rest, "/")
 		}
 		installed = append(installed, target)
 	}
 	return installed
+}
+
+func contains(list []string, item string) bool {
+	for _, x := range list {
+		if x == item {
+			return true
+		}
+	}
+	return false
 }
 
 // checkAssets is check_assets: refuse to treat a prefix as complete when a
@@ -192,14 +275,17 @@ func checkAssets(assets, dest string) {
 	var missing []string
 	destRoot := ""
 	if dest != "" {
-		destRoot = files.Resolve(dest)
+		r, err := pypath.Resolve(dest)
+		if err == nil {
+			destRoot = r
+		}
 	}
 	for _, path := range paths {
-		present := files.IsFile(path)
+		present := isFile(path)
 		if dest != "" {
 			// A link out of the prefix is not an installed asset.
-			r := files.Resolve(path)
-			if !(r == destRoot || destRoot == "/" || strings.HasPrefix(r, destRoot+"/")) {
+			r, err := pypath.Resolve(path)
+			if err != nil || destRoot == "" || !(r == destRoot || destRoot == "/" || strings.HasPrefix(r, destRoot+"/")) {
 				present = false
 			}
 		}
@@ -229,35 +315,35 @@ func checkAssets(assets, dest string) {
 // file was added gains it on a later stage; the fonts follow the
 // seeded-record discipline.
 func stageComponents(dest, assets string) {
-	assets = filepath.Clean(assets)
+	assets = pypath.Clean(assets)
 	root := filepath.Join(dest, "drive_c")
 	// The pointer schemes' cursor files (the Accessibility component's copy
 	// into the windows directory's Cursors folder); the Mouse dialog lists
 	// the schemes from the registry (win2k_defaults).
 	cursors := assets + "/cursors"
-	if files.IsDir(cursors) {
+	if isDir(cursors) {
 		mkdirs(filepath.Join(root, "windows/Cursors"))
-		for _, path := range files.List(cursors) {
+		for _, path := range sortedDir(cursors) {
 			target := filepath.Join(root, "windows/Cursors", filepath.Base(path))
-			if files.IsFile(path) && !(files.IsFile(target) && samefile.Same(path, target)) {
-				files.Copy(path, target)
+			if isFile(path) && !(isFile(target) && sameFile(path, target)) {
+				copyFile(path, target)
 			}
 		}
 	}
 	// Icons only: the programs of these names are Wine's.
 	for source, target := range map[string]string{"mshtml.dll": "mshtml-win2k.dll", "iexplore.exe": "iexplore-win2k.exe",
 		"quartz.dll": "quartz-win2k.dll"} {
-		if source = assets + "/resources/" + source; files.IsFile(source) {
+		if source = assets + "/resources/" + source; isFile(source) {
 			place(source, filepath.Join(root, "win2k/res", target))
 		}
 	}
 	// Older extracts can still start the shell. An updated extract restores
 	// the genuine class icons without replacing Wine's SetupAPI module.
-	if setupapi := assets + "/resources/setupapi.dll"; files.IsFile(setupapi) {
+	if setupapi := assets + "/resources/setupapi.dll"; isFile(setupapi) {
 		target := filepath.Join(root, "win2k/res/setupapi-win2k.dll")
-		if !files.IsFile(target) || !samefile.Same(setupapi, target) {
+		if !isFile(target) || !sameFile(setupapi, target) {
 			mkdirs(filepath.Dir(target))
-			files.Copy(setupapi, target)
+			copyFile(setupapi, target)
 		}
 	}
 	stageFonts(dest, assets, root)
@@ -274,9 +360,9 @@ func stageComponents(dest, assets string) {
 	// The sound set of a genuine install lives in the windows directory's
 	// Media folder; the extract's media group is the whole set, so it is
 	// placed by directory rather than by name list.
-	if mediaDir := assets + "/media"; files.IsDir(mediaDir) {
-		for _, path := range files.List(mediaDir) {
-			if files.IsFile(path) {
+	if mediaDir := assets + "/media"; isDir(mediaDir) {
+		for _, path := range sortedDir(mediaDir) {
+			if isFile(path) {
 				jobs = append(jobs, job{path, root + "/windows/Media/" + filepath.Base(path)})
 			}
 		}
@@ -290,16 +376,15 @@ func stageComponents(dest, assets string) {
 		}
 	}
 	for _, j := range jobs {
-		if !files.IsFile(j.source) {
+		if !isFile(j.source) {
 			continue
 		}
-		if files.IsFile(j.target) && samefile.Same(j.source, j.target) {
+		if isFile(j.target) && sameFile(j.source, j.target) {
 			continue
 		}
 		mkdirs(filepath.Dir(j.target))
-		files.Copy(j.source, j.target)
+		copyFile(j.source, j.target)
 	}
-	must(xputil.StageHelp(assets+"/help", root))
 	// Register the folder as the shell namespace implemented by occache.dll.
 	dpf := filepath.Join(root, "windows/Downloaded Program Files")
 	mkdirs(dpf)
@@ -319,7 +404,7 @@ func stageFonts(dest, assets, root string) {
 	record := filepath.Join(dest, ".w2k-seeded-fonts")
 	seeded := map[string]string{}
 	recordBroken := false
-	if files.IsFile(record) {
+	if isFile(record) {
 		data, err := os.ReadFile(record)
 		var lines []string
 		if err != nil || !utf8.Valid(data) {
@@ -329,7 +414,7 @@ func stageFonts(dest, assets, root string) {
 			recordBroken = true
 			fmt.Println("WARNING: the seeded-fonts record cannot be read; fonts are left as they are")
 		} else {
-			lines = textenc.Lines(textenc.Universal(string(data)))
+			lines = pystr.SplitLines(textenc.Universal(string(data)))
 		}
 		for _, line := range lines {
 			name, value, _ := strings.Cut(line, " ")
@@ -346,7 +431,7 @@ func stageFonts(dest, assets, root string) {
 	if !recordBroken {
 		for _, name := range fontFiles {
 			source := assets + "/fonts/" + name
-			if !files.IsFile(source) {
+			if !isFile(source) {
 				continue
 			}
 			digest := md5File(source)
@@ -359,7 +444,7 @@ func stageFonts(dest, assets, root string) {
 				continue
 			}
 			if ok {
-				if !files.IsFile(target) {
+				if !isFile(target) {
 					// Seeded before and now gone: the user's deletion stands.
 					continue
 				}
@@ -372,7 +457,7 @@ func stageFonts(dest, assets, root string) {
 					// stays.
 					continue
 				}
-			} else if files.IsFile(target) {
+			} else if isFile(target) {
 				// Already there when the record began, whatever its content:
 				// it is the user's own (found:), never a seeded copy the
 				// product may later update over.
@@ -380,7 +465,7 @@ func stageFonts(dest, assets, root string) {
 				continue
 			}
 			mkdirs(fontsDir)
-			files.Copy(source, target)
+			copyFile(source, target)
 			seeded[name] = digest
 		}
 		var names []string
@@ -388,7 +473,7 @@ func stageFonts(dest, assets, root string) {
 			names = append(names, name)
 		}
 		var b strings.Builder
-		for _, name := range slices.Sorted(slices.Values(names)) {
+		for _, name := range pystr.Sorted(names) {
 			b.WriteString(name + " " + seeded[name] + "\n")
 		}
 		replaceText(record, b.String())
@@ -402,7 +487,7 @@ func stageFonts(dest, assets, root string) {
 // content, into the system directory and into the native stash
 // place_files() restores from.
 func healApplets(dest, assets string) {
-	assets = filepath.Clean(assets)
+	assets = pypath.Clean(assets)
 	var applets []string
 	for _, stem := range cpls {
 		applets = append(applets, stem+".cpl")
@@ -418,16 +503,16 @@ func healApplets(dest, assets string) {
 	}{{applets, "cpl"}, {screenSavers, "screensavers"}, {modules, "system32"}} {
 		for _, name := range h.names {
 			source := assets + "/" + h.sub + "/" + name
-			if !files.IsFile(source) {
+			if !isFile(source) {
 				continue
 			}
 			for _, target := range []string{
 				filepath.Join(dest, "drive_c/windows/syswow64", name),
 				filepath.Join(dest, "drive_c/win2k/native", name),
 			} {
-				if !files.IsFile(target) || !samefile.Same(source, target) {
+				if !isFile(target) || !sameFile(source, target) {
 					mkdirs(filepath.Dir(target))
-					files.Copy(source, target)
+					copyFile(source, target)
 				}
 			}
 		}
@@ -437,13 +522,13 @@ func healApplets(dest, assets string) {
 	// native stash copy for place_files() to restore.
 	for _, name := range append(append([]string{}, cplFiles...), menuResourceDlls...) {
 		source := assets + "/system32/" + name
-		if !files.IsFile(source) {
+		if !isFile(source) {
 			continue
 		}
 		target := filepath.Join(dest, "drive_c/windows/syswow64", name)
-		if !files.IsFile(target) || !samefile.Same(source, target) {
+		if !isFile(target) || !sameFile(source, target) {
 			mkdirs(filepath.Dir(target))
-			files.Copy(source, target)
+			copyFile(source, target)
 		}
 	}
 }
@@ -452,9 +537,9 @@ func healApplets(dest, assets string) {
 func stageDesktopWallpaper(dest, assets string) {
 	windows := filepath.Join(dest, "drive_c/windows")
 	for _, g := range [][2]string{{"bitmaps", windows}, {"wallpaper", filepath.Join(windows, "Web/Wallpaper")}} {
-		for _, source := range files.Glob(filepath.Join(assets, "desktop", g[0]), "*") {
+		for _, source := range globAll(pypath.Join(assets, "desktop", g[0])) {
 			target := filepath.Join(g[1], filepath.Base(source))
-			if files.IsFile(source) && !files.Exists(target) {
+			if isFile(source) && !exists(target) {
 				mkdirs(g[1])
 				place(source, target)
 			}

@@ -21,11 +21,14 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
-	"win4wine/w4w/internal/cli"
+	"win4wine/w4w/internal/argparse"
 	"win4wine/w4w/internal/exit"
-	"win4wine/w4w/internal/files"
-	"win4wine/w4w/internal/jsonfile"
+	"win4wine/w4w/internal/pyint"
+	"win4wine/w4w/internal/pyjson"
+	"win4wine/w4w/internal/pypath"
+	"win4wine/w4w/internal/pystr"
 	"win4wine/w4w/internal/samefile"
 	"win4wine/w4w/internal/shellprefix"
 	"win4wine/w4w/internal/winerun"
@@ -50,34 +53,55 @@ Wine rewrites the font links when the prefix starts under another locale.`
 
 // Main runs `w4w win2k create|stage ...`.
 func Main(args []string) int {
-	command, args := cli.Command("w4w win2k", description, args, "create", "stage")
-	if command == "create" {
-		fs := cli.New("w4w win2k create", "ASSETS PREFIX", description)
-		home := fs.String("home", shellprefix.Home(), "the folder that H: shows")
-		wine := fs.String("wine", winerun.EnvOr("WINE", "wine"), "the patched Wine")
-		lang := cli.Choice(fs, "lang", "en", "the prefix's language", "en", "ja")
-		given := cli.Parse(fs, args, 2, 2)
-		create(given[0], given[1], *home, *wine, *lang)
+	parser := argparse.New("w4w win2k", description)
+	commands := parser.Subparsers("command", true)
+	home, _ := os.UserHomeDir()
+	if h, ok := os.LookupEnv("HOME"); ok {
+		home = h
+	}
+	wine, ok := os.LookupEnv("WINE")
+	if !ok {
+		wine = "wine"
+	}
+	p := commands.AddParser("create", "")
+	p.Positional("assets", argparse.Arg{})
+	p.Positional("prefix", argparse.Arg{})
+	p.Option(argparse.Arg{Default: home}, "--home")
+	p.Option(argparse.Arg{Default: wine}, "--wine")
+	p.Option(argparse.Arg{Choices: []string{"en", "ja"}, Default: "en"}, "--lang")
+	p = commands.AddParser("stage", "")
+	p.Positional("prefix", argparse.Arg{})
+	p.Option(argparse.Arg{}, "--wine")
+	ns, failure := parser.Parse(args)
+	if failure != nil {
+		return failure.Code
+	}
+	if ns.String("command") == "create" {
+		create(pypath.Clean(ns.String("assets")), pypath.Clean(ns.String("prefix")),
+			pypath.Clean(ns.String("home")), ns.String("wine"), ns.String("lang"))
 		return 0
 	}
-	fs := cli.New("w4w win2k stage", "PREFIX", description)
-	wine := fs.String("wine", "", "the Wine to use (default: the prefix's)")
-	path := files.ResolveExisting(cli.Parse(fs, args, 1, 1)[0])
-	if !files.IsFile(filepath.Join(path, marker)) {
+	path, err := pypath.ResolveStrict(pypath.Clean(ns.String("prefix")))
+	must(err)
+	if !isFile(filepath.Join(path, marker)) {
 		return exit.Report("", exit.Fail("Not a Windows 2000 shell prefix"))
 	}
-	stage(path, *wine)
+	stage(path, ns.String("wine"))
 	return 0
 }
 
 func create(assets, dest, home, wine, lang string) {
-	assets = files.ResolveExisting(assets)
-	dest = files.Resolve(dest)
-	home = files.ResolveExisting(home)
-	if files.Exists(dest) {
+	var err error
+	assets, err = pypath.ResolveStrict(assets)
+	must(err)
+	dest, err = pypath.Resolve(dest)
+	must(err)
+	home, err = pypath.ResolveStrict(home)
+	must(err)
+	if exists(dest) {
 		panic(exit.Fail("Refusing existing prefix: %s", dest))
 	}
-	media := jsonfile.Read(filepath.Join(assets, "media.json"))
+	media := object(loadJSON(filepath.Join(assets, "media.json")), "media")
 	checkAssets(assets, "") // H59: refuse an incomplete extract up front
 	p := newPrefix(dest, wine, lang)
 	mkdirs(filepath.Dir(dest))
@@ -87,24 +111,24 @@ func create(assets, dest, home, wine, lang string) {
 	// single-threaded registry work: on the test VM it ran for minutes, so
 	// the wait gets the same 900 seconds the wineboot step itself allows.
 	p.wait(900 * time.Second)
-	if !files.IsDir(p.system()) {
+	if !isDir(p.system()) {
 		panic(exit.Fail("Expected a 64-bit prefix: use the WoW64 build of the patched Wine"))
 	}
 	w2k := filepath.Join(dest, "drive_c/win2k")
 	native := filepath.Join(w2k, "native")
 	must(os.MkdirAll(filepath.Dir(native), 0o777))
 	must(os.Mkdir(native, 0o777))
-	files.Copy(filepath.Join(assets, "windows/explorer.exe"), filepath.Join(w2k, "w2k-explorer.exe"))
+	copyFile(filepath.Join(assets, "windows/explorer.exe"), filepath.Join(w2k, "w2k-explorer.exe"))
 	for _, name := range append(append([]string{}, shellDlls...), extraDlls...) {
-		files.Copy(filepath.Join(assets, "system32", name+".dll"), filepath.Join(native, name+".dll"))
+		copyFile(filepath.Join(assets, "system32", name+".dll"), filepath.Join(native, name+".dll"))
 	}
 	// The genuine user32.dll is data only: Wine's user32 reads the system
 	// icons (the Start flag among them) from it there, never loading it.
 	res := filepath.Join(w2k, "res")
-	if err := os.Mkdir(res, 0o777); err != nil && !files.IsDir(res) {
+	if err := os.Mkdir(res, 0o777); err != nil && !isDir(res) {
 		panic(err)
 	}
-	files.Copy(filepath.Join(assets, "resources/user32.dll"), filepath.Join(res, "user32-win2k.dll"))
+	copyFile(filepath.Join(assets, "resources/user32.dll"), filepath.Join(res, "user32-win2k.dll"))
 	// The control panel applets and the logon screen saver are not the
 	// shell's, but a Windows 2000 desktop has them in its system directory.
 	var applets []string
@@ -113,29 +137,29 @@ func create(assets, dest, home, wine, lang string) {
 	}
 	for _, name := range append(applets, "logon.scr") {
 		source := filepath.Join(assets, "cpl", name)
-		if files.IsFile(source) {
-			files.Copy(source, filepath.Join(p.system(), name))
+		if isFile(source) {
+			copyFile(source, filepath.Join(p.system(), name))
 			// Stashed as well, so stage() can place them into prefixes this
 			// version did not create.
-			files.Copy(source, filepath.Join(native, name))
+			copyFile(source, filepath.Join(native, name))
 		}
 	}
 	for _, name := range append(append([]string{}, cplDlls...), panelDlls...) {
 		source := filepath.Join(assets, "system32", name+".dll")
-		if files.IsFile(source) {
-			files.Copy(source, filepath.Join(p.system(), name+".dll"))
-			files.Copy(source, filepath.Join(native, name+".dll"))
+		if isFile(source) {
+			copyFile(source, filepath.Join(p.system(), name+".dll"))
+			copyFile(source, filepath.Join(native, name+".dll"))
 		}
 	}
 	fontsDir := filepath.Join(dest, "drive_c/windows/Fonts")
 	for _, name := range []string{"tahoma.ttf", "tahomabd.ttf"} {
-		files.Copy(filepath.Join(assets, "fonts", name), filepath.Join(fontsDir, name))
+		copyFile(filepath.Join(assets, "fonts", name), filepath.Join(fontsDir, name))
 	}
 	if lang == "ja" {
-		files.Copy(filepath.Join(assets, "fonts/msgothic.ttc"), filepath.Join(fontsDir, "msgothic.ttc"))
+		copyFile(filepath.Join(assets, "fonts/msgothic.ttc"), filepath.Join(fontsDir, "msgothic.ttc"))
 	}
 	// Wine has a Marlett of its own; Windows 2000's has the glyphs its menus use.
-	files.Copy(filepath.Join(assets, "fonts/marlett.ttf"), filepath.Join(fontsDir, "w2k-marlett.ttf"))
+	copyFile(filepath.Join(assets, "fonts/marlett.ttf"), filepath.Join(fontsDir, "w2k-marlett.ttf"))
 	quickLaunch(dest)
 	must(os.Symlink(home, filepath.Join(dest, "dosdevices/h:")))
 	func() {
@@ -153,6 +177,7 @@ func create(assets, dest, home, wine, lang string) {
 		stageComponents(dest, assets)
 		p.registrations(assets)
 		p.webview(assets, true, false)
+		p.linuxConsole(assets)
 		p.shortcuts(assets)
 		p.desktopPatterns(assets)
 		p.deactivateTheme(true)
@@ -161,10 +186,15 @@ func create(assets, dest, home, wine, lang string) {
 	checkAssets(assets, "")   // H59: no completion on an incomplete extract
 	checkAssets(assets, dest) // Verify placement before either completion record
 	p.seedQuickLaunch()
-	update := strings.TrimSpace(shellprefix.ReadText(filepath.Join(dest, ".update-timestamp")))
+	update := pystr.Strip(readText(filepath.Join(dest, ".update-timestamp")))
 	writeFile(filepath.Join(dest, ".w2k-registry-version"), []byte(fmt.Sprintf("%d %s\n", Version, update)))
-	config := jsonfile.Object{"assets": assets, "home": home, "wine": p.wine, "lang": lang, "extract_version": media["extract_version"]}
-	writeFile(filepath.Join(dest, marker), []byte(jsonfile.Text(config)))
+	extractVersion, ok := media.Get("extract_version")
+	if !ok {
+		panic(fmt.Errorf("KeyError: 'extract_version'"))
+	}
+	config := pyjson.NewObject("assets", assets, "home", home, "wine", p.wine, "lang", lang,
+		"extract_version", extractVersion)
+	writeFile(filepath.Join(dest, marker), []byte(pyjson.DumpsIndent(config, 2)+"\n"))
 	fmt.Printf("Prefix ready: %s\n", dest)
 }
 
@@ -178,7 +208,7 @@ func localeCurrent(dest, lang string) bool {
 	fonts := registryValues(filepath.Join(dest, "user.reg"), `Software\\Wine\\Fonts`)
 	codepages, ok := codepages[lang]
 	if !ok {
-		panic(fmt.Errorf("unknown: %q", lang))
+		panic(fmt.Errorf("KeyError: %s", pystr.Repr(lang)))
 	}
 	if v, ok := fonts["Codepages"]; !ok || v != `"`+codepages+`"` {
 		return false
@@ -202,7 +232,7 @@ func legacyCommonFolders(dest string) bool {
 	for _, root := range []string{`Software`, `Software\\Wow6432Node`} {
 		folders := registryValues(registry, root+`\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders`)
 		for _, name := range []string{"Common Desktop", "Common AppData"} {
-			if strings.HasPrefix(strings.ToLower(folders[name]), `"c:\\users\\public\\`) {
+			if strings.HasPrefix(pystr.Lower(folders[name]), `"c:\\users\\public\\`) {
 				return true
 			}
 		}
@@ -210,22 +240,42 @@ func legacyCommonFolders(dest string) bool {
 	return false
 }
 
+// isDigit is str.isdigit().
+func isDigit(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsDigit(r) && !unicode.Is(unicode.No, r) {
+			return false
+		}
+	}
+	return true
+}
+
 func stage(dest, wineArg string) {
 	samefile.Use(dest)
 	defer samefile.Save()
-	config := jsonfile.Read(filepath.Join(dest, marker))
+	config := object(loadJSON(filepath.Join(dest, marker)), "config")
 	wine := wineArg
 	if wine == "" {
-		wine = jsonfile.String(config, "wine")
+		v, ok := config.Get("wine")
+		if !ok {
+			panic(fmt.Errorf("KeyError: 'wine'"))
+		}
+		wine = pyStr(v)
 	}
-	lang := jsonfile.StringOr(config, "lang", "en")
+	lang := "en"
+	if v, ok := config.Get("lang"); ok {
+		lang = pyStr(v)
+	}
 	p := newPrefix(dest, wine, lang)
 	inf := filepath.Join(filepath.Dir(filepath.Dir(p.wine)), "share/wine/wine.inf")
 	timestamp := filepath.Join(dest, ".update-timestamp")
 	version := filepath.Join(dest, ".w2k-registry-version")
 	current := ""
-	if files.IsFile(timestamp) {
-		current = strings.TrimSpace(shellprefix.ReadText(timestamp))
+	if isFile(timestamp) {
+		current = pystr.Strip(readText(timestamp))
 	}
 	wineCurrent := false
 	if info, err := os.Stat(inf); err == nil && info.Mode().IsRegular() {
@@ -237,10 +287,14 @@ func stage(dest, wineArg string) {
 		wineCurrent = current == strconv.FormatInt(seconds, 10)
 	}
 	var applied []string
-	if files.IsFile(version) {
-		applied = strings.Fields(shellprefix.ReadText(version))
+	if isFile(version) {
+		applied = pystr.Fields(readText(version))
 	}
-	assets := jsonfile.String(config, "assets")
+	assetsValue, ok := config.Get("assets")
+	if !ok {
+		panic(fmt.Errorf("KeyError: 'assets'"))
+	}
+	assets := pypath.Clean(pyStr(assetsValue))
 	checkAssets(assets, "") // H59: every stage, before any change
 	if !wineCurrent {
 		// Before any other Wine program, which would start an update by itself.
@@ -256,11 +310,11 @@ func stage(dest, wineArg string) {
 	// Prefixes created before the system icons were staged lack the data
 	// file Wine's user32 reads them from; the assets still have it.
 	resIcon := filepath.Join(dest, "drive_c/win2k/res/user32-win2k.dll")
-	if !files.IsFile(resIcon) {
+	if !isFile(resIcon) {
 		source := assets + "/resources/user32.dll"
-		if files.IsFile(source) {
+		if isFile(source) {
 			mkdirs(filepath.Dir(resIcon))
-			files.Copy(source, resIcon)
+			copyFile(source, resIcon)
 		}
 	}
 	healApplets(dest, assets)
@@ -273,7 +327,7 @@ func stage(dest, wineArg string) {
 	// content: it is a copy of the prefix's own rundll32).
 	rundll := filepath.Join(dest, "drive_c/windows/rundll32.exe")
 	rundllSource := filepath.Join(dest, "drive_c/windows/syswow64/rundll32.exe")
-	if files.IsFile(rundll) && files.IsFile(rundllSource) && samefile.Same(rundllSource, rundll) {
+	if isFile(rundll) && isFile(rundllSource) && sameFile(rundllSource, rundll) {
 		must(os.Remove(rundll))
 	}
 	if wineCurrent && len(applied) == 2 && applied[0] == strconv.Itoa(Version) && applied[1] == current &&
@@ -304,19 +358,20 @@ func stage(dest, wineArg string) {
 	// StartMenuLogoff value a genuine install does not have (its Start menu
 	// shows no logoff item). Delete it once; the version record this stage
 	// leaves behind keeps it from running again.
-	if n, ok := shellprefix.AppliedVersion(applied); ok && n < 21 {
+	if len(applied) > 0 && isDigit(applied[0]) && pyint.Must(applied[0], 10) < 21 {
 		p.runUnchecked("reg", "delete", `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced`,
 			"/v", "StartMenuLogoff", "/f")
 	}
 	p.registrations(assets)
 	p.webview(assets, false, true)
+	p.linuxConsole(assets)
 	p.shortcuts(assets)
 	p.desktopPatterns(assets)
 	checkAssets(assets, "")   // H59, as in create()
 	checkAssets(assets, dest) // Check actual installed locations
 	current = ""
-	if files.IsFile(timestamp) {
-		current = strings.TrimSpace(shellprefix.ReadText(timestamp))
+	if isFile(timestamp) {
+		current = pystr.Strip(readText(timestamp))
 	}
 	replaceText(version, fmt.Sprintf("%d %s\n", Version, current))
 }

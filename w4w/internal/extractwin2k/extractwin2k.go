@@ -7,21 +7,20 @@ import (
 	"crypto/md5"
 	"encoding/binary"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 
-	"win4wine/w4w/internal/cli"
+	"win4wine/w4w/internal/argparse"
 	"win4wine/w4w/internal/exit"
 	"win4wine/w4w/internal/extract"
-	"win4wine/w4w/internal/files"
-	"win4wine/w4w/internal/jsonfile"
 	"win4wine/w4w/internal/media"
 	"win4wine/w4w/internal/omap"
 	"win4wine/w4w/internal/pe"
+	"win4wine/w4w/internal/pyjson"
+	"win4wine/w4w/internal/pypath"
+	"win4wine/w4w/internal/pystr"
 	"win4wine/w4w/internal/textenc"
 )
 
@@ -40,7 +39,7 @@ downloaded; the ISO and the extracted files stay on this machine.
 
 // The power component: the Power Options applet and the battery meter it
 // takes its battery page from. The power profile library stays Wine's
-// builtin powrprof (Wine patch dlls-power-options-to-linux gives it the schemes).
+// builtin powrprof (Wine patch 0295 gives it the schemes).
 const (
 	powerApplet  = "powercfg.cpl"
 	powerBattery = "batmeter.dll"
@@ -48,7 +47,7 @@ const (
 
 // ExtractVersion is EXTRACT_VERSION: bump when the extracted files change;
 // setup.sh then extracts again.
-const ExtractVersion = 50
+const ExtractVersion = 49
 
 type bitmap struct{ stem, ja, en string }
 
@@ -92,7 +91,7 @@ func concat(lists ...[]file) []file {
 }
 
 // files is FILES: each file and the group (folder) it goes to, in order.
-var shellFiles = concat(
+var files = concat(
 	group("setup", "hivedef.inf"), group("setup", "hivesft.inf"), group("setup", "hivesys.inf"),
 	// The file types (`w4w win2k`).
 	group("setup", "hivecls.inf"),
@@ -123,7 +122,7 @@ var shellFiles = concat(
 		// needs syssetup (which itself needs sfcfiles),
 		// main.cpl and mmsys.cpl need devmgr, powercfg.cpl
 		// needs batmeter (and powrprof, Wine's builtin with
-		// patch dlls-power-options-to-linux). Without the
+		// patch 0295). Without the
 		// files the loader refuses the applet and the
 		// panel silently shows no item for it (measured
 		// in the shell log).
@@ -160,7 +159,7 @@ var shellFiles = concat(
 		"printui.dll", "ntprint.dll",
 		// Network drives: Wine's mpr.dll shows mprui.dll's
 		// Map Network Drive and Disconnect dialogs (patch
-		// mpr-external-connect-dialogs), which load the LAN Manager libraries.
+		// 0266), which load the LAN Manager libraries.
 		"mprui.dll", "netui0.dll", "netui1.dll", "netui2.dll", "netrap.dll",
 		// The Sharing tab of folders and drives.
 		"ntshrui.dll",
@@ -260,6 +259,8 @@ var shellFiles = concat(
 		"clbcatq.dll", "clbcatex.dll", "colbact.dll", "comrepl.dll",
 		"comuid.dll", "mtxclu.dll", "msdtcui.dll", "msdtclog.dll",
 		"msdtcprx.dll", "mfc42.dll",
+		// ieinfo5.ocx of some media (those with SP2) needs it.
+		"mfc40.dll",
 		"mtxex.dll", "mtxlegih.dll", "inetcomm.dll",
 		// Disk Cleanup's handlers, which cleanmgr.exe
 		// CoCreates out of the VolumeCaches registrations
@@ -308,7 +309,7 @@ var shellFiles = concat(
 		// hivesft.inf registers as desk.cpl's extensions.
 		"plustab.dll", "deskadp.dll", "deskmon.dll", "deskperf.dll",
 		// The console windows' Properties and Defaults, which Wine's
-		// conhost opens (patch conhost-rundll32-windows-property-sheet).
+		// conhost opens (patch 0478).
 		"console.dll"), "system32"),
 	// The control panel applets of a default Windows 2000 Professional
 	// install, and its logon screen saver. `w4w win2k` stages them
@@ -330,7 +331,7 @@ var shellFiles = concat(
 	// shell or an application names that is missing here renders
 	// in a host substitute with different glyphs.
 	fromKeys(keys("8514fix.fon", "8514oem.fon", "8514sys.fon", "app850.fon", "app932.fon", "arial.ttf", "arialbd.ttf", "arialbi.ttf", "ariali.ttf", "ariblk.ttf", "cga40850.fon", "cga40woa.fon", "cga80850.fon", "cga80woa.fon", "comic.ttf", "comicbd.ttf", "cour.ttf", "courbd.ttf", "courbi.ttf", "coure.fon", "courf.fon", "couri.ttf", "dosapp.fon", "ega40850.fon", "ega40woa.fon", "ega80850.fon", "ega80woa.fon", "georgia.ttf", "georgiab.ttf", "georgiai.ttf", "georgiaz.ttf", "impact.ttf", "j8514fix.fon", "j8514oem.fon", "j8514sys.fon", "jsmalle.fon", "jsmallf.fon", "jvgafix.fon", "jvgasys.fon", "l_10646.ttf", "lucon.ttf", "marlett.ttf", "micross.ttf", "modern.fon", "msgothic.ttc", "msmincho.ttc", "pala.ttf", "palab.ttf", "palabi.ttf", "palai.ttf", "roman.fon", "script.fon", "serife.fon", "seriff.fon", "smalle.fon", "smallf.fon", "sserife.fon", "sseriff.fon", "symbol.ttf", "symbole.fon", "tahoma.ttf", "tahomabd.ttf", "times.ttf", "timesbd.ttf", "timesbi.ttf", "timesi.ttf", "trebuc.ttf", "trebucbd.ttf", "trebucbi.ttf", "trebucit.ttf", "verdana.ttf", "verdanab.ttf", "verdanai.ttf", "verdanaz.ttf", "vga850.fon", "vga860.fon", "vga863.fon", "vga865.fon", "vga932.fon", "vgafix.fon", "vgaoem.fon", "vgasys.fon", "webdings.ttf", "wingding.ttf"), "fonts"),
-	// Only the cursors are read from user32.dll (greeter/cursors.c); it is kept out of
+	// Only the cursors are read from user32.dll (greeter/cursors.py); it is kept out of
 	// system32, whose DLLs `w4w win2k` copies into the prefix.
 	group("resources", "user32.dll"),
 	// Read class and status icons as resources, never as system SetupAPI code.
@@ -370,7 +371,7 @@ func mediaFiles(paths []string) *omap.Map[string, string] {
 	renamed := omap.New[string, string]()
 	var layout string
 	for _, p := range paths {
-		if strings.ToLower(extract.Name(p)) == "layout.inf" {
+		if pystr.Lower(extract.Name(p)) == "layout.inf" {
 			layout = p
 			break
 		}
@@ -383,26 +384,26 @@ func mediaFiles(paths []string) *omap.Map[string, string] {
 	strs := map[string]string{}
 	found := omap.New[string, string]()
 	section := ""
-	for _, raw := range textenc.Lines(textenc.Latin1(data)) {
-		line := strings.TrimSpace(strings.SplitN(raw, ";", 2)[0])
+	for _, raw := range pystr.SplitLines(textenc.Latin1(data)) {
+		line := pystr.Strip(strings.SplitN(raw, ";", 2)[0])
 		if strings.HasPrefix(line, "[") {
-			section = strings.ToLower(strings.Trim(line, "[]"))
+			section = pystr.Lower(pystr.StripChars(line, "[]"))
 		} else if section == "strings" && strings.Contains(line, "=") {
 			kv := strings.SplitN(line, "=", 2)
-			strs[strings.ToLower(strings.TrimSpace(kv[0]))] = strings.Trim(strings.TrimSpace(kv[1]), `"`)
+			strs[pystr.Lower(pystr.Strip(kv[0]))] = pystr.StripChars(pystr.Strip(kv[1]), `"`)
 		} else if strings.HasPrefix(section, "sourcedisksfiles") && strings.Contains(line, "=") {
 			kv := strings.SplitN(line, "=", 2)
-			name, value := strings.TrimSpace(kv[0]), strings.TrimSpace(kv[1])
+			name, value := pystr.Strip(kv[0]), pystr.Strip(kv[1])
 			fields := strings.Split(value, ",")
 			for i := range fields {
-				fields[i] = strings.TrimSpace(fields[i])
+				fields[i] = pystr.Strip(fields[i])
 			}
 			// Directory 26 is %windir%\Media. notify.wav and recycle.wav
 			// carry no directory in LAYOUT.INF (an INF copy list installs
 			// them), but a genuine install has them in Media as well
 			// (measured in the reference install's own listing), as it
 			// has the two MIDI samples.
-			lower := strings.ToLower(name)
+			lower := pystr.Lower(name)
 			if len(fields) > 7 && (fields[7] == "26" && (strings.HasSuffix(lower, ".wav") || strings.HasSuffix(lower, ".mid")) ||
 				lower == "notify.wav" || lower == "recycle.wav") {
 				v := ""
@@ -414,7 +415,7 @@ func mediaFiles(paths []string) *omap.Map[string, string] {
 		}
 	}
 	for name, rename := range found.All() {
-		key := strings.ToLower(strings.Trim(rename, "%"))
+		key := pystr.Lower(pystr.StripChars(rename, "%"))
 		target := name
 		switch {
 		case strings.HasPrefix(rename, "%"):
@@ -473,7 +474,7 @@ func decodeINF(raw []byte) string {
 func cursorFiles(paths []string) []string {
 	var inf string
 	for _, p := range paths {
-		if l := strings.ToLower(extract.Name(p)); l == "optional.inf" || l == "optional.in_" {
+		if l := pystr.Lower(extract.Name(p)); l == "optional.inf" || l == "optional.in_" {
 			inf = p
 			break
 		}
@@ -482,15 +483,15 @@ func cursorFiles(paths []string) []string {
 		return nil
 	}
 	var raw []byte
-	if strings.HasSuffix(strings.ToLower(extract.Name(inf)), "_") {
+	if strings.HasSuffix(pystr.Lower(extract.Name(inf)), "_") {
 		temp, err := os.MkdirTemp("", "tmp")
 		extract.Must(err)
 		func() {
 			defer os.RemoveAll(temp)
 			extract.Run("cabextract", "-q", "-d", temp, inf)
-			entries := files.List(temp)
+			entries := extract.IterDir(temp)
 			if len(entries) == 0 {
-				panic("cabextract gave no file from " + inf)
+				panic("StopIteration")
 			}
 			raw, err = os.ReadFile(entries[0])
 			extract.Must(err)
@@ -503,10 +504,10 @@ func cursorFiles(paths []string) []string {
 	text := decodeINF(raw)
 	sections := map[string][]string{}
 	current, have := "", false
-	for _, rawLine := range textenc.Lines(text) {
-		line := strings.TrimSpace(strings.SplitN(rawLine, ";", 2)[0])
+	for _, rawLine := range pystr.SplitLines(text) {
+		line := pystr.Strip(strings.SplitN(rawLine, ";", 2)[0])
 		if strings.HasPrefix(line, "[") {
-			current, have = strings.ToLower(strings.TrimSpace(strings.Trim(line, "[]"))), true
+			current, have = pystr.Lower(pystr.Strip(pystr.StripChars(line, "[]"))), true
 			sections[current] = []string{}
 		} else if have && current != "" && line != "" {
 			sections[current] = append(sections[current], line)
@@ -516,23 +517,27 @@ func cursorFiles(paths []string) []string {
 	for _, line := range sections["destinationdirs"] {
 		name, value, _ := strings.Cut(line, "=")
 		parts := strings.Split(value, ",")
-		if len(parts) == 2 && strings.ToLower(strings.TrimSpace(parts[0])) == "25" && strings.ToLower(strings.TrimSpace(parts[1])) == "cursors" {
-			wanted[strings.ToLower(strings.TrimSpace(name))] = true
+		if len(parts) == 2 && pystr.Lower(pystr.Strip(parts[0])) == "25" && pystr.Lower(pystr.Strip(parts[1])) == "cursors" {
+			wanted[pystr.Lower(pystr.Strip(name))] = true
 		}
 	}
 	set := map[string]bool{}
 	for name := range wanted {
 		for _, line := range sections[name] {
-			set[strings.ToLower(strings.TrimSpace(strings.Split(line, ",")[0]))] = true
+			set[pystr.Lower(pystr.Strip(strings.Split(line, ",")[0]))] = true
 		}
 	}
-	return slices.Sorted(maps.Keys(set))
+	out := make([]string, 0, len(set))
+	for n := range set {
+		out = append(out, n)
+	}
+	return pystr.Sorted(out)
 }
 
 // casefold is str.casefold() for the names here (lower case, and the full
 // foldings of ß and the ligatures that lower() keeps).
 func casefold(s string) string {
-	return foldReplacer.Replace(strings.ToLower(s))
+	return foldReplacer.Replace(pystr.Lower(s))
 }
 
 var foldReplacer = strings.NewReplacer("ß", "ss", "ẞ", "ss", "ﬀ", "ff", "ﬁ", "fi", "ﬂ", "fl", "ﬃ", "ffi",
@@ -612,27 +617,27 @@ func csvFields(line string) []string {
 
 // desktopPatterns reads the stock patterns and their localized names from
 // setup's user hive INF.
-func desktopPatterns(path, language string) jsonfile.Object {
+func desktopPatterns(path, language string) *pyjson.Object {
 	data, err := os.ReadFile(path)
 	extract.Must(err)
 	names := map[string]string{}
 	patterns := omap.New[string, string]()
 	inStrings := false
-	for _, raw := range textenc.Lines(decodeText(data, language, false)) {
-		line := strings.TrimSpace(raw)
+	for _, raw := range pystr.SplitLines(decodeText(data, language, false)) {
+		line := pystr.Strip(raw)
 		switch {
 		case strings.HasPrefix(line, "["):
-			inStrings = strings.ToLower(line) == "[strings]"
+			inStrings = pystr.Lower(line) == "[strings]"
 		case inStrings && strings.Contains(line, "=") && !strings.HasPrefix(line, ";"):
 			kv := strings.SplitN(line, "=", 2)
-			names[strings.ToLower(strings.TrimSpace(kv[0]))] = strings.Trim(strings.TrimSpace(kv[1]), `"`)
-		case strings.HasPrefix(strings.ToLower(line), `hkcu,"control panel\patterns",`):
+			names[pystr.Lower(pystr.Strip(kv[0]))] = pystr.StripChars(pystr.Strip(kv[1]), `"`)
+		case strings.HasPrefix(pystr.Lower(line), `hkcu,"control panel\patterns",`):
 			fields := csvFields(line)
 			if len(fields) > 5 {
 				fields = fields[:5]
 			}
 			if len(fields) != 5 {
-				panic("not a pattern: " + line)
+				panic(fmt.Sprintf("ValueError: not enough values to unpack (expected 5, got %d)", len(fields)))
 			}
 			patterns.Set(fields[2], fields[4])
 		}
@@ -643,15 +648,15 @@ func desktopPatterns(path, language string) jsonfile.Object {
 			if len(value) >= 2 {
 				inner = value[1 : len(value)-1]
 			}
-			if n, ok := names[strings.ToLower(inner)]; ok {
+			if n, ok := names[pystr.Lower(inner)]; ok {
 				return n
 			}
 		}
 		return value
 	}
-	out := jsonfile.Object{}
+	out := pyjson.NewObject()
 	for name, value := range patterns.All() {
-		out[expand(name)] = expand(value)
+		out.Set(expand(name), expand(value))
 	}
 	return out
 }
@@ -671,8 +676,8 @@ func webWallpaper(webvw, language string, each func(wallpaper)) {
 	extract.Must(err)
 	images := map[string][]byte{}
 	for _, p := range payloads {
-		if p.IsName && strings.HasSuffix(strings.ToLower(p.Name), ".jpg") {
-			images[strings.ToLower(p.Name)] = p.Data
+		if p.IsName && strings.HasSuffix(pystr.Lower(p.Name), ".jpg") {
+			images[pystr.Lower(p.Name)] = p.Data
 		}
 	}
 	blocks, err := media.ResourcePayloads(webvw, 6, lang)
@@ -684,7 +689,7 @@ func webWallpaper(webvw, language string, each func(wallpaper)) {
 		offset := 0
 		for index := 0; index < 16; index++ {
 			if offset+2 > len(data) {
-				panic("resource data ends early")
+				panic("struct.error: unpack_from requires a buffer of at least 2 bytes")
 			}
 			size := 2 * int(pe.U16(data, offset))
 			offset += 2
@@ -694,10 +699,10 @@ func webWallpaper(webvw, language string, each func(wallpaper)) {
 				continue
 			}
 			source, name, sep := strings.Cut(value, ";")
-			if sep && strings.HasSuffix(strings.ToLower(name), ".jpg") && filepath.Base(name) == name && !strings.Contains(name, `\`) {
-				image, ok := images[strings.ToLower(source)]
+			if sep && strings.HasSuffix(pystr.Lower(name), ".jpg") && pypath.Name(name) == name && !strings.Contains(name, `\`) {
+				image, ok := images[pystr.Lower(source)]
 				if !ok {
-					panic(fmt.Errorf("no file %q", strings.ToLower(source)))
+					panic("KeyError: " + pystr.Repr(pystr.Lower(source)))
 				}
 				each(wallpaper{source, name, image})
 			}
@@ -710,14 +715,14 @@ func webWallpaper(webvw, language string, each func(wallpaper)) {
 func setupStrings(raw []byte, language string) map[string]string {
 	strs := map[string]string{}
 	inStrings := false
-	for _, line := range textenc.Lines(decodeText(raw, language, true)) {
-		line = strings.TrimSpace(line)
+	for _, line := range pystr.SplitLines(decodeText(raw, language, true)) {
+		line = pystr.Strip(line)
 		switch {
 		case strings.HasPrefix(line, "["):
 			inStrings = casefold(line) == "[strings]"
 		case inStrings && strings.Contains(line, "=") && !strings.HasPrefix(line, ";"):
 			kv := strings.SplitN(line, "=", 2)
-			value := strings.TrimSpace(kv[1])
+			value := pystr.Strip(kv[1])
 			if strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
 				if len(value) >= 2 {
 					value = value[1 : len(value)-1]
@@ -725,7 +730,7 @@ func setupStrings(raw []byte, language string) map[string]string {
 					value = ""
 				}
 			}
-			strs[casefold(strings.TrimSpace(kv[0]))] = value
+			strs[casefold(pystr.Strip(kv[0]))] = value
 		}
 	}
 	return strs
@@ -778,7 +783,7 @@ func namedResource(path, rtype, name string, language uint32) []byte {
 	}
 	at := int64(d.Base) + int64(first.Target)
 	if at+8 > int64(len(data)) {
-		panic("resource data ends early")
+		panic("struct.error: unpack_from requires a buffer of at least 8 bytes")
 	}
 	rva, size := pe.U32(data, int(at)), int64(pe.U32(data, int(at)+4))
 	start, ok := d.Offset(rva)
@@ -800,12 +805,12 @@ var zoneNames = []string{"local", "intranet", "trusted", "internet", "untrusted"
 
 // shellLabels reads only the text values the port uses from the media's
 // registration resources.
-func shellLabels(assets, language string) jsonfile.Object {
+func shellLabels(assets, language string) *pyjson.Object {
 	var zoneKeys []string
 	for _, zone := range zoneNames {
 		zoneKeys = append(zoneKeys, "name_"+zone, "desc_"+zone)
 	}
-	labels := jsonfile.Object{}
+	labels := pyjson.NewObject()
 	lang := uint32(0x409)
 	if language == "ja" {
 		lang = 0x411
@@ -823,7 +828,7 @@ func shellLabels(assets, language string) jsonfile.Object {
 		{"webview/urlmon.dll", zoneKeys},
 	} {
 		path := filepath.Join(assets, item.name)
-		if !files.IsFile(path) {
+		if !extract.IsFile(path) {
 			continue
 		}
 		raw := namedResource(path, "REGINST", "REGINST", lang)
@@ -831,38 +836,38 @@ func shellLabels(assets, language string) jsonfile.Object {
 			strs := setupStrings(raw, language)
 			for _, k := range item.keys {
 				if v, ok := strs[k]; ok {
-					labels[k] = v
+					labels.Set(k, v)
 				}
 			}
 		}
 	}
-	if _, ok := labels["str_evc_description"]; ok {
+	if _, ok := labels.Get("str_evc_description"); ok {
 		// REGINST uses nested quotes around the folder name. SetupAPI's
 		// registry value on NT 5.0 contains the name without those delimiters.
-		labels["str_evc_description"] = strings.ReplaceAll(jsonfile.String(labels, "str_evc_description"), `"`, "")
+		labels.Set("str_evc_description", strings.ReplaceAll(labels.String("str_evc_description"), `"`, ""))
 	}
 	return labels
 }
 
 // shortcutDescriptions fetches the tooltips used by the shortcuts created in the prefix.
-func shortcutDescriptions(assets, language string) jsonfile.Object {
-	descriptions := jsonfile.Object{}
+func shortcutDescriptions(assets, language string) *pyjson.Object {
+	descriptions := pyjson.NewObject()
 	if language != "ja" {
 		return descriptions
 	}
 	setup := filepath.Join(assets, "setup/syssetup.inf")
-	if files.IsFile(setup) {
+	if extract.IsFile(setup) {
 		raw, err := os.ReadFile(setup)
 		extract.Must(err)
 		strs := setupStrings(raw, language)
 		for _, k := range []string{"windowsupdate_infotip", "configureprograms_infotip"} {
 			if v, ok := strs[k]; ok {
-				descriptions[k] = v
+				descriptions.Set(k, v)
 			}
 		}
 	}
 	resources := filepath.Join(assets, "system32/sp3res.dll")
-	if files.IsFile(resources) {
+	if extract.IsFile(resources) {
 		// String 4866, in slot 2 of the third service pack's string block 305.
 		payloads, err := media.ResourcePayloads(resources, 6, 0x411)
 		var block []byte
@@ -879,7 +884,7 @@ func shortcutDescriptions(assets, language string) jsonfile.Object {
 		if len(block) > 0 {
 			u16 := func(at int) int {
 				if at+2 > len(block) {
-					panic("resource data ends early")
+					panic("struct.error: unpack_from requires a buffer of at least 2 bytes")
 				}
 				return int(pe.U16(block, at))
 			}
@@ -888,7 +893,7 @@ func shortcutDescriptions(assets, language string) jsonfile.Object {
 				offset += 2 + 2*u16(offset)
 			}
 			length := 2 * u16(offset)
-			descriptions["browser_infotip"] = textenc.UTF16LE(pe.Slice(block, offset+2, offset+2+length))
+			descriptions.Set("browser_infotip", textenc.UTF16LE(pe.Slice(block, offset+2, offset+2+length)))
 		}
 	}
 	return descriptions
@@ -897,14 +902,14 @@ func shortcutDescriptions(assets, language string) jsonfile.Object {
 type extractor struct {
 	root, media, staging string
 	paths, lower         []string
-	manifest             []jsonfile.Object
+	manifest             []*pyjson.Object
 	sources              map[string]string
 	renamed              *omap.Map[string, string]
 }
 
 func (x *extractor) copyOne(name, group, filename string) {
 	compressed := extract.Compressed(name)
-	lname, lcompressed := strings.ToLower(name), strings.ToLower(compressed)
+	lname, lcompressed := pystr.Lower(name), pystr.Lower(compressed)
 	var original string
 	for i, p := range x.paths {
 		if x.lower[i] == lname || x.lower[i] == lcompressed {
@@ -925,31 +930,33 @@ func (x *extractor) copyOne(name, group, filename string) {
 			filename = r
 		}
 	}
-	target := filepath.Join(x.staging, group, filename)
+	target := pypath.Join(x.staging, group, filename)
 	extract.MkdirAll(filepath.Dir(target))
-	if strings.ToLower(extract.Name(original)) == lcompressed {
+	if pystr.Lower(extract.Name(original)) == lcompressed {
 		stage := filepath.Join(x.root, "expanded")
-		if files.Exists(stage) {
+		if extract.Exists(stage) {
 			extract.Must(os.RemoveAll(stage))
 		}
 		extract.Must(os.Mkdir(stage, 0o777))
 		extract.Run("cabextract", "-q", "-d", stage, original)
-		expanded := files.List(stage)
+		expanded := extract.IterDir(stage)
 		if len(expanded) != 1 {
 			panic(fmt.Sprintf("Expected one expanded file: %s", original))
 		}
-		files.Copy(expanded[0], target)
+		extract.CopyFile(expanded[0], target)
 	} else {
-		files.Copy(original, target)
+		extract.CopyFile(original, target)
 	}
 	x.manifest = append(x.manifest, extract.Entry(extract.Rel(target, x.staging), extract.Rel(original, x.media),
 		extract.FileSHA256(target)))
 }
 
 func run(source, output string) {
-	source = files.ResolveExisting(source)
-	output = files.Resolve(output)
-	if files.Exists(output) {
+	source, err := pypath.ResolveStrict(source)
+	extract.Must(err)
+	output, err = pypath.Resolve(output)
+	extract.Must(err)
+	if extract.Exists(output) {
 		panic(exit.Fail("Refusing existing destination: %s", output))
 	}
 	extract.MkdirAll(filepath.Dir(output))
@@ -957,7 +964,7 @@ func run(source, output string) {
 	extract.Must(err)
 	defer os.RemoveAll(root)
 	x := &extractor{root: root}
-	if files.IsFile(source) {
+	if extract.IsFile(source) {
 		x.media = filepath.Join(root, "media")
 		extract.ExtractISO(x.media, source, "i386")
 	} else {
@@ -966,15 +973,15 @@ func run(source, output string) {
 	x.paths = extract.Files(x.media)
 	x.lower = make([]string, len(x.paths))
 	for i, p := range x.paths {
-		x.lower[i] = strings.ToLower(extract.Name(p))
+		x.lower[i] = pystr.Lower(extract.Name(p))
 	}
 	x.staging = output + ".part"
-	if files.Exists(x.staging) {
+	if extract.Exists(x.staging) {
 		extract.Must(os.RemoveAll(x.staging))
 	}
 	x.sources = extract.SetupSources(x.paths)
 	x.renamed = mediaFiles(x.paths)
-	for _, f := range shellFiles {
+	for _, f := range files {
 		x.copyOne(f.name, f.group, "")
 	}
 	for name := range x.renamed.All() {
@@ -982,18 +989,13 @@ func run(source, output string) {
 			x.copyOne(name, "media", "")
 		}
 	}
-	help := extract.HelpFiles(x.paths)
-	for name, target := range help.All() {
-		x.renamed.Set(name, target)
-		x.copyOne(name, extract.HelpGroup, "")
-	}
 	for _, name := range cursorFiles(x.paths) {
 		x.copyOne(name, "cursors", "")
 	}
 	var missing []string
 	for _, n := range []string{"windows/explorer.exe", "resources/setupapi.dll", "system32/shell32.dll",
 		"system32/browseui.dll", "system32/shdocvw.dll", "system32/shlwapi.dll"} {
-		if !files.IsFile(filepath.Join(x.staging, n)) {
+		if !extract.IsFile(filepath.Join(x.staging, n)) {
 			missing = append(missing, n)
 		}
 	}
@@ -1018,8 +1020,8 @@ func run(source, output string) {
 		x.copyOne(original, "desktop/bitmaps", filename)
 	}
 	webvw := filepath.Join(x.staging, "system32/webvw.dll")
-	templates := jsonfile.Object{}
-	if files.IsFile(webvw) {
+	templates := pyjson.NewObject()
+	if extract.IsFile(webvw) {
 		webWallpaper(webvw, language, func(w wallpaper) {
 			target := filepath.Join(x.staging, "desktop/wallpaper", w.name)
 			extract.MkdirAll(filepath.Dir(target))
@@ -1036,13 +1038,13 @@ func run(source, output string) {
 		}
 		payloads, err := media.ResourcePayloads(webvw, 23, lang)
 		for _, p := range payloads {
-			if p.IsName && strings.HasSuffix(strings.ToLower(p.Name), ".htt") && len(p.Data) > 0 {
+			if p.IsName && strings.HasSuffix(pystr.Lower(p.Name), ".htt") && len(p.Data) > 0 {
 				digest := md5.Sum(p.Data)
 				var key strings.Builder
 				for i := 0; i < 4; i++ {
 					key.WriteString(strconv.FormatUint(uint64(binary.LittleEndian.Uint32(digest[4*i:])), 10))
 				}
-				templates[key.String()] = len(p.Data)
+				templates.Set(key.String(), len(p.Data))
 			}
 		}
 		extract.Must(err)
@@ -1057,7 +1059,7 @@ func run(source, output string) {
 	if hive != "" {
 		target := filepath.Join(x.staging, "desktop/patterns.json")
 		extract.MkdirAll(filepath.Dir(target))
-		data := jsonfile.Text(desktopPatterns(hive, language))
+		data := pyjson.DumpsOpts(desktopPatterns(hive, language), pyjson.Options{Indent: 2, Unicode: true}) + "\n"
 		extract.WriteText(target, data)
 		x.manifest = append(x.manifest, extract.Entry(extract.Rel(target, x.staging), extract.Rel(hive, x.media),
 			extract.SHA256([]byte(data))))
@@ -1069,15 +1071,23 @@ func run(source, output string) {
 		panic(exit.Fail("Only x86 Windows 2000 media is supported"))
 	}
 	extract.WriteText(filepath.Join(x.staging, "manifest.json"), extract.Manifest(x.manifest))
-	info := jsonfile.Object{"lang": language, "extract_version": ExtractVersion, "webview_templates": templates, "shortcut_descriptions": shortcutDescriptions(x.staging, language), "shell_labels": shellLabels(x.staging, language)}
-	extract.WriteText(filepath.Join(x.staging, "media.json"), jsonfile.Text(info))
+	info := pyjson.NewObject("lang", language, "extract_version", ExtractVersion, "webview_templates", templates,
+		"shortcut_descriptions", shortcutDescriptions(x.staging, language),
+		"shell_labels", shellLabels(x.staging, language))
+	extract.WriteText(filepath.Join(x.staging, "media.json"), pyjson.DumpsIndent(info, 2)+"\n")
 	extract.Must(os.Rename(x.staging, output))
 	fmt.Printf("Extracted %d files (%s) to %s\n", len(x.manifest), language, output)
 }
 
 // Main runs `w4w extract-win2k SOURCE OUTPUT`.
 func Main(args []string) int {
-	given := cli.Parse(cli.New("w4w extract-win2k", "SOURCE OUTPUT", description), args, 2, 2)
-	run(given[0], given[1])
+	p := argparse.New("w4w extract-win2k", description)
+	p.Positional("source", argparse.Arg{Help: "the Windows 2000 ISO or Windows directory"})
+	p.Positional("output", argparse.Arg{})
+	ns, failure := p.Parse(args)
+	if failure != nil {
+		return exit.Report("w4w extract-win2k", failure)
+	}
+	run(ns.String("source"), ns.String("output"))
 	return 0
 }

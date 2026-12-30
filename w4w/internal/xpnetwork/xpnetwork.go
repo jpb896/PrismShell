@@ -17,8 +17,8 @@
 // INFs' language, and the NetBIOS over TCP/IP service's key (NetBT), whose
 // settings TCP/IP's properties write when they are applied. The instance
 // GUIDs are fixed, so that writing them again changes nothing. Wine patches
-// setupapi-win7-network-components and setupapi-xp-network-adapters give the Linux interfaces' adapters the driver
-// values INetCfg wants. `w4w extras` imports it.
+// 0313 and 0314 give the Linux interfaces' adapters the driver values
+// INetCfg wants. `w4w extras` imports it.
 package xpnetwork
 
 import (
@@ -26,16 +26,15 @@ import (
 	"crypto/sha1"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
-	"win4wine/w4w/internal/cli"
-	"win4wine/w4w/internal/files"
-	"win4wine/w4w/internal/number"
+	"win4wine/w4w/internal/argparse"
 	"win4wine/w4w/internal/omap"
+	"win4wine/w4w/internal/pyint"
+	"win4wine/w4w/internal/pypath"
+	"win4wine/w4w/internal/pystr"
 	"win4wine/w4w/internal/textenc"
 )
 
@@ -154,15 +153,15 @@ func Fields(text string) []string {
 				quoted = !quoted
 			}
 		case c == ';' && !quoted:
-			return append(out, strings.TrimSpace(field.String()))
+			return append(out, pystr.Strip(field.String()))
 		case c == ',' && !quoted:
-			out = append(out, strings.TrimSpace(field.String()))
+			out = append(out, pystr.Strip(field.String()))
 			field.Reset()
 		default:
 			field.WriteRune(c)
 		}
 	}
-	return append(out, strings.TrimSpace(field.String()))
+	return append(out, pystr.Strip(field.String()))
 }
 
 // Inf is an INF's sections and strings.
@@ -175,22 +174,22 @@ type Inf struct {
 func NewInf(text string) *Inf {
 	inf := &Inf{Sections: omap.New[string, *[]string](), Strings: map[string]string{}}
 	var joined []string
-	for _, raw := range textenc.Lines(text) {
-		if n := len(joined); n > 0 && strings.HasSuffix(strings.TrimRightFunc(joined[n-1], unicode.IsSpace), `\`) {
-			last := strings.TrimRightFunc(joined[n-1], unicode.IsSpace)
-			joined[n-1] = last[:len(last)-1] + strings.TrimSpace(raw)
+	for _, raw := range pystr.SplitLines(text) {
+		if n := len(joined); n > 0 && strings.HasSuffix(pystr.RStrip(joined[n-1]), `\`) {
+			last := pystr.RStrip(joined[n-1])
+			joined[n-1] = last[:len(last)-1] + pystr.Strip(raw)
 		} else {
 			joined = append(joined, raw)
 		}
 	}
 	var section *[]string
 	for _, raw := range joined {
-		line := strings.TrimSpace(raw)
+		line := pystr.Strip(raw)
 		if line == "" || strings.HasPrefix(line, ";") {
 			continue
 		}
 		if strings.HasPrefix(line, "[") {
-			name := strings.ToLower(strings.TrimSpace(strings.SplitN(line[1:], "]", 2)[0]))
+			name := pystr.Lower(pystr.Strip(strings.SplitN(line[1:], "]", 2)[0]))
 			section = inf.Sections.SetDefault(name, &[]string{})
 		} else if section != nil {
 			*section = append(*section, line)
@@ -210,7 +209,7 @@ func NewInf(text string) *Inf {
 		for _, line := range *lines {
 			if strings.Contains(line, "=") {
 				key, value, _ := strings.Cut(line, "=")
-				inf.Strings[strings.ToLower(strings.TrimSpace(key))] = Fields(value)[0]
+				inf.Strings[pystr.Lower(pystr.Strip(key))] = Fields(value)[0]
 			}
 		}
 	}
@@ -226,7 +225,7 @@ func (inf *Inf) Expand(text string) string {
 		if name == "" {
 			return "%"
 		}
-		if v, ok := inf.Strings[strings.ToLower(name)]; ok {
+		if v, ok := inf.Strings[pystr.Lower(name)]; ok {
 			return v
 		}
 		return m
@@ -234,7 +233,7 @@ func (inf *Inf) Expand(text string) string {
 }
 
 func (inf *Inf) section(name string) []string {
-	lines, _ := inf.Sections.Get(strings.ToLower(name))
+	lines, _ := inf.Sections.Get(pystr.Lower(name))
 	if lines == nil {
 		return nil
 	}
@@ -261,7 +260,7 @@ func (inf *Inf) Entries(section string) []Entry {
 	for _, line := range inf.section(section) {
 		if strings.Contains(strings.SplitN(line, ";", 2)[0], "=") {
 			key, value, _ := strings.Cut(line, "=")
-			out = append(out, Entry{strings.TrimSpace(key), inf.expandAll(Fields(value))})
+			out = append(out, Entry{pystr.Strip(key), inf.expandAll(Fields(value))})
 		}
 	}
 	return out
@@ -289,7 +288,7 @@ func (inf *Inf) Model(component string) (string, string, bool) {
 		}
 		for _, name := range names {
 			for _, e := range inf.Entries(name) {
-				if len(e.Values) > 1 && strings.ToLower(e.Values[1]) == component {
+				if len(e.Values) > 1 && pystr.Lower(e.Values[1]) == component {
 					description := e.Key
 					if description != "" {
 						description = inf.Expand(description)
@@ -305,7 +304,7 @@ func (inf *Inf) Model(component string) (string, string, bool) {
 // Value is the expanded fields of SECTION's NAME = line, or nil.
 func (inf *Inf) Value(section, name string) []string {
 	for _, e := range inf.Entries(section) {
-		if strings.ToLower(e.Key) == strings.ToLower(name) {
+		if pystr.Lower(e.Key) == pystr.Lower(name) {
 			return e.Values
 		}
 	}
@@ -325,6 +324,8 @@ func regHex(kind int, data []byte) string {
 	return fmt.Sprintf("hex(%x):", kind) + strings.Join(parts, ",")
 }
 
+func mustInt(text string, base int) int64 { return pyint.Must(text, base) }
+
 // RegValue is a .reg value for AddReg's FLAGS and DATA fields, or "" (None).
 func RegValue(flags int64, data []string) string {
 	kind := flags &^ flgNoclobber
@@ -334,10 +335,15 @@ func RegValue(flags int64, data []string) string {
 	}
 	switch {
 	case kind == flgDword:
-		if first == "" {
-			first = "0"
+		var number uint64
+		if first != "" {
+			n, err := pyint.ParseBig(first, 0)
+			if err != nil {
+				panic(err)
+			}
+			number = pyint.Mask(n, 32)
 		}
-		return dword(first)
+		return fmt.Sprintf("dword:%08x", number)
 	case kind == flgMultiSz:
 		var b strings.Builder
 		for _, s := range data {
@@ -352,7 +358,11 @@ func RegValue(flags int64, data []string) string {
 		var parts []string
 		for _, b := range data {
 			if b != "" {
-				parts = append(parts, fmt.Sprintf("%02x", number.Must(b, 16)))
+				n, err := pyint.ParseBig(b, 16)
+				if err != nil {
+					panic(err)
+				}
+				parts = append(parts, fmt.Sprintf("%02x", n))
 			}
 		}
 		return "hex:" + strings.Join(parts, ",")
@@ -379,7 +389,7 @@ func AddReg(inf *Inf, section, root string, keys *Keys) {
 			subkey, valueName := line[1], line[2]
 			var flags int64
 			if len(line) > 3 && line[3] != "" {
-				flags = number.Must(line[3], 0)
+				flags = mustInt(line[3], 0)
 			}
 			var data []string
 			if len(line) > 4 {
@@ -403,7 +413,11 @@ func AddReg(inf *Inf, section, root string, keys *Keys) {
 }
 
 func dword(text string) string {
-	return fmt.Sprintf("dword:%08x", uint32(number.Must(text, 0)))
+	n, err := pyint.ParseBig(text, 0)
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("dword:%08x", n)
 }
 
 // ComponentKeys are the keys of one component, or nil when the INF lacks it.
@@ -439,12 +453,12 @@ func ServiceKeys(inf *Inf, component string) *Keys {
 		return keys
 	}
 	for _, e := range inf.Entries(install + ".Services") {
-		if strings.ToLower(e.Key) != "addservice" || len(e.Values) < 3 {
+		if pystr.Lower(e.Key) != "addservice" || len(e.Values) < 3 {
 			continue
 		}
 		known := false
 		for _, s := range Services {
-			if s == strings.ToLower(e.Values[0]) {
+			if s == pystr.Lower(e.Values[0]) {
 				known = true
 			}
 		}
@@ -471,6 +485,11 @@ func ServiceKeys(inf *Inf, component string) *Keys {
 	return keys
 }
 
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
 // Registry is the .reg text of XP's components (or COMPONENTS', nil for
 // XP's) from the INFs in TRAY; ok false (None) when an INF or component is
 // missing.
@@ -480,8 +499,8 @@ func Registry(tray string, components []Component) (string, bool, error) {
 	}
 	keys := omap.New[string, *omap.Map[string, string]]()
 	for _, c := range components {
-		path := filepath.Join(tray, c.INF)
-		if !files.IsFile(path) {
+		path := pypath.Join(tray, c.INF)
+		if !isFile(path) {
 			return "", false, nil
 		}
 		text, err := ReadINF(path)
@@ -516,8 +535,13 @@ func Registry(tray string, components []Component) (string, bool, error) {
 
 // Main runs `w4w xp-network TRAY`.
 func Main(args []string) int {
-	tray := cli.Parse(cli.New("w4w xp-network", "TRAY", description), args, 1, 1)[0]
-	text, ok, err := Registry(tray, nil)
+	parser := argparse.New("w4w xp-network", description)
+	parser.Positional("tray", argparse.Arg{})
+	ns, failure := parser.Parse(args)
+	if failure != nil {
+		return failure.Code
+	}
+	text, ok, err := Registry(ns.String("tray"), nil)
 	if err != nil {
 		panic(err)
 	}
