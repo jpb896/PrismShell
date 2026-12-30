@@ -41,7 +41,7 @@ As bridge-wm does, also for Windows 7's shell:
   such as the rounded corners of XP's and Windows 7's frames and the
   unused part of Windows 7's Start menu, were black.
 - A Linux window without a position of its own takes Windows' next
-  default-window slot (wm.c's cascade); one maximized before its frame's
+  default-window slot (wm.py's cascade); one maximized before its frame's
   borders were known is fitted again when they are.
 - The work area follows the taskbar's size and place (Windows 7's small
   icons); Wine's own windows are left out of labwc's rearranging, since
@@ -117,9 +117,7 @@ As bridge-wm does, also for Windows 7's shell:
 - When the active Wine window's process was killed or crashed, the topmost
   window gets the keyboard half a second later: only the process itself
   makes Wine activate another window. No window had the keyboard, and Win+R
-  did nothing until a click (3 times in 3, after "taskkill /f"). With no
-  other window it is the desktop, which is not among the windows that labwc
-  chooses from.
+  did nothing until a click (3 times in 3, after "taskkill /f").
 - A Wine window that maps while a window it owns is already mapped in X
   takes no keyboard, and stays under that window when it is the active
   one. A view maps with its first buffer, so XP's dimmed log-off screen,
@@ -154,9 +152,6 @@ As bridge-wm does, also for Windows 7's shell:
   high as the caption after Alt+Tab. Windows 7's Start button, a window of
   its own over the taskbar, is covered with it. Show Desktop's WorkerW, as
   large as the screen, stays below the taskbar.
-- Fcitx5 before 5.1.13 gets a message 150 ms and 1 s after the keyboard moves,
-  as from bridge-wm: a Wine program that asked it for an input context could
-  hang until another program talked to it.
 ---
  include/labwc.h            |    5 +
  include/ssd.h              |    2 +
@@ -182,11 +177,11 @@ As bridge-wm does, also for Windows 7's shell:
  src/ssd/ssd.c              |   15 +-
  src/view-impl-common.c     |   15 +-
  src/view.c                 |   43 +-
- src/win4wine.c             | 3745 ++++++++++++++++++++++++++++++++++++++++++++
+ src/win4wine.c             | 3653 ++++++++++++++++++++++++++++++++++++++++++++
  src/xwayland-scale.c       |  566 +++++++
  src/xwayland-unmanaged.c   |   54 +-
  src/xwayland.c             |  359 ++++-
- 28 files changed, 5231 insertions(+), 132 deletions(-)
+ 28 files changed, 5139 insertions(+), 132 deletions(-)
 
 diff --git a/include/labwc.h b/include/labwc.h
 index d7f4321..b575bbe 100644
@@ -1497,15 +1492,15 @@ index cc5af20..94c28f1 100644
  		mappable_disconnect(&view->mappable);
 diff --git a/src/win4wine.c b/src/win4wine.c
 new file mode 100644
-index 0000000..1a3a9c1
+index 0000000..b78b094
 --- /dev/null
 +++ b/src/win4wine.c
-@@ -0,0 +1,3750 @@
+@@ -0,0 +1,3653 @@
 +// SPDX-License-Identifier: GPL-2.0-only
-+#define _GNU_SOURCE /* strverscmp */
++#define _POSIX_C_SOURCE 200809L
 +/*
 + * win4wine: bridge-wm's protocol with the session's proxy.exe (see
-+ * include/win4wine.h and win4wine's bridge-wm/wm.c, which does the same
++ * include/win4wine.h and win4wine's bridge-wm/wm.py, which does the same
 + * on X11).
 + *
 + * Files in the IPC directory (WIN4WINE_IPC):
@@ -1650,11 +1645,7 @@ index 0000000..1a3a9c1
 +	xcb_connection_t *x;
 +	xcb_window_t root;
 +	xcb_atom_t atom_hwnd, atom_class, atom_net_wm_icon, atom_gtk_workareas,
-+		atom_net_active_window, atom_user_time, atom_motif, atom_ping, atom_fcitx, atom_wake;
-+	/* wake_input_method(): its timer, when it is due, and the question for the owner */
-+	struct wl_event_source *wake_source;
-+	int64_t wake_soon, wake_again;
-+	unsigned int wake_request;
++		atom_net_active_window, atom_user_time, atom_motif, atom_ping;
 +	struct wl_list requests;    /* struct request, in sequence order */
 +	int origin_x, origin_y;     /* the primary output in X space: Win32's 0,0 */
 +	bool randr;
@@ -1687,6 +1678,7 @@ index 0000000..1a3a9c1
 +	uint32_t switch_keys[8];    /* keys pressed while switching (consumed) */
 +	/* the Windows key under a native window (shellkeys.tsv) */
 +	bool shell_combo;
++	unsigned int shell_seq;
 +	int combo_keys[16], combo_count;
 +	uint32_t combo_keycodes[16];
 +	int combo_keycode_count;
@@ -2436,9 +2428,6 @@ index 0000000..1a3a9c1
 +	w.atom_user_time = intern("_NET_WM_USER_TIME");
 +	w.atom_motif = intern("_MOTIF_WM_HINTS");
 +	w.atom_ping = intern("_NET_WM_PING");
-+	w.atom_fcitx = intern("@server=fcitx");
-+	w.atom_wake = intern("_WIN4WINE_WAKE");
-+	w.wake_request = 0;
 +	const xcb_query_extension_reply_t *randr = xcb_get_extension_data(w.x, &xcb_randr_id);
 +	w.randr = randr && randr->present;
 +	w.randr_event = w.randr ? randr->first_event : 0;
@@ -2763,7 +2752,7 @@ index 0000000..1a3a9c1
 +/*
 + * XP's desktop below everything, the taskbar and topmost Win32 windows
 + * above the others, the Start menu above them; each frame right below
-+ * its window (wm.c's restack). The active fullscreen window is above the
++ * its window (wm.py's restack). The active fullscreen window is above the
 + * taskbar and below the topmost windows.
 + */
 +static void
@@ -3567,7 +3556,7 @@ index 0000000..1a3a9c1
 +}
 +
 +/*
-+ * Windows' default-window slots, as wm.c: 22 pixels right (at 96 DPI,
++ * Windows' default-window slots, as wm.py: 22 pixels right (at 96 DPI,
 + * scaled by the frame's border) and the caption's height minus one down,
 + * again from the first after a quarter of the work area.
 + */
@@ -3637,7 +3626,7 @@ index 0000000..1a3a9c1
 +		if (frame && !data->placed && data->frame_ready) {
 +			/*
 +			 * The first frame: a window without a position of its own
-+			 * takes Windows' next default-window slot (wm.c's cascade);
++			 * takes Windows' next default-window slot (wm.py's cascade);
 +			 * one with a position keeps its caption inside the work area.
 +			 */
 +			struct border margin;
@@ -3687,83 +3676,12 @@ index 0000000..1a3a9c1
 +}
 +
 +
-+/*
-+ * As bridge-wm/wm.c: Fcitx5 before 5.1.13 (Debian 13 has 5.1.12) can leave an
-+ * X event in its queue until the next one comes: a Wine program asked it for an
-+ * input context (XCreateIC) and hung until another program talked to it. So
-+ * shortly after the focus changed it gets a message that means nothing.
-+ */
-+#define WAKE_SOON_MS 150
-+#define WAKE_AGAIN_MS 1000
-+#define WAKE_REPLY_MS 20
-+
-+static int
-+wake_input_method(void *unused)
-+{
-+	int64_t now = now_ms();
-+	if (!w.x || w.atom_fcitx == XCB_ATOM_NONE) {
-+		w.wake_soon = w.wake_again = 0;
-+		w.wake_request = 0;
-+		return 0;
-+	}
-+	if (w.wake_request) {
-+		/* Not waiting for X in the compositor, which X may wait for */
-+		void *reply = NULL;
-+		xcb_generic_error_t *error = NULL;
-+		if (xcb_poll_for_reply(w.x, w.wake_request, &reply, &error)) {
-+			xcb_get_selection_owner_reply_t *owner = reply;
-+			w.wake_request = 0;
-+			if (owner && owner->owner) {
-+				xcb_client_message_event_t event = {
-+					.response_type = XCB_CLIENT_MESSAGE, .format = 32,
-+					.window = owner->owner, .type = w.atom_wake,
-+				};
-+				xcb_send_event(w.x, 0, owner->owner, 0, (const char *)&event);
-+			}
-+		}
-+		free(reply);
-+		free(error);
-+		/* What was read with the reply does not make the connection readable again */
-+		handle_x_events(-1, 0, NULL);
-+	} else if ((w.wake_soon && now >= w.wake_soon) || (w.wake_again && now >= w.wake_again)) {
-+		if (w.wake_again && now >= w.wake_again) {
-+			w.wake_again = 0;
-+		}
-+		w.wake_soon = 0;
-+		w.wake_request = xcb_get_selection_owner(w.x, w.atom_fcitx).sequence;
-+		xcb_flush(w.x);
-+	}
-+	int64_t next = w.wake_request ? now + WAKE_REPLY_MS : w.wake_soon ? w.wake_soon : w.wake_again;
-+	if (next) {
-+		wl_event_source_timer_update(w.wake_source, next > now ? (int)(next - now) : 1);
-+	}
-+	return 0;
-+}
-+
-+static void
-+wake_input_method_later(void)
-+{
-+	int64_t now = now_ms();
-+	if (!w.wake_soon) {
-+		w.wake_soon = now + WAKE_SOON_MS;
-+	}
-+	w.wake_again = now + WAKE_AGAIN_MS;
-+	if (!w.wake_source) {
-+		w.wake_source = wl_event_loop_add_timer(w.server->wl_event_loop, wake_input_method, NULL);
-+	}
-+	if (!w.wake_request) {
-+		wl_event_source_timer_update(w.wake_source,
-+			w.wake_soon > now ? (int)(w.wake_soon - now) : 1);
-+	}
-+}
-+
 +void
 +win4wine_focus_changed(struct wlr_surface *surface)
 +{
 +	if (!w.ipc) {
 +		return;
 +	}
-+	wake_input_method_later();
 +	if (surface != w.focused) {
 +		w.focused = surface;
 +		clock_gettime(CLOCK_REALTIME, &w.focus_time);
@@ -4102,9 +4020,9 @@ index 0000000..1a3a9c1
 +		}
 +	}
 +	closedir(dir);
-+	/* PID-SEQUENCE.cmd: in the order the proxy wrote them (9 before 10) */
++	/* In order, as wm.py (sorted names) */
 +	for (size_t i = 1; i < count; i++) {
-+		for (size_t j = i; j > 0 && strverscmp(names[j - 1], names[j]) > 0; j--) {
++		for (size_t j = i; j > 0 && strcmp(names[j - 1], names[j]) > 0; j--) {
 +			char *t = names[j];
 +			names[j] = names[j - 1];
 +			names[j - 1] = t;
@@ -4715,18 +4633,7 @@ index 0000000..1a3a9c1
 +{
 +	if (!keyboard_taken() && w.server->input_mode == LAB_INPUT_STATE_PASSTHROUGH
 +			&& process_ended(w.gone_pid)) {
-+		struct view *next = desktop_topmost_focusable_view(w.server);
-+		if (next) {
-+			desktop_focus_view(next, /*raise*/ true);
-+			return 0;
-+		}
-+		/* The desktop, below the windows that labwc chooses from */
-+		wl_list_for_each(next, &w.server->views, link) {
-+			if (next->mapped && win4wine_kind(next) == WIN4WINE_DESKTOP) {
-+				desktop_focus_view(next, /*raise*/ false);
-+				break;
-+			}
-+		}
++		desktop_focus_topmost_view(w.server);
 +	}
 +	return 0;
 +}
@@ -4872,7 +4779,7 @@ index 0000000..1a3a9c1
 +	}
 +}
 +
-+/* Usable area: XP's taskbar sets no strut; take its edge as wm.c does */
++/* Usable area: XP's taskbar sets no strut; take its edge as wm.py does */
 +void
 +win4wine_adjust_usable_area(struct output *output, struct wlr_box *usable)
 +{
@@ -4995,22 +4902,16 @@ index 0000000..1a3a9c1
 +	}
 +}
 +
-+/* A line for each: the proxy reads all it has not read yet */
 +static void
 +write_shell_keys(const char *kind)
 +{
-+	char path[4096];
-+	snprintf(path, sizeof(path), "%s/shellkeys.tsv", w.ipc);
-+	FILE *f = fopen(path, "a");
-+	if (!f) {
-+		return;
++	char text[256];
++	int n = snprintf(text, sizeof(text), "%u %s", ++w.shell_seq, kind);
++	for (int i = 0; i < w.combo_count && n < (int)sizeof(text) - 8; i++) {
++		n += snprintf(text + n, sizeof(text) - n, " %x", w.combo_keys[i]);
 +	}
-+	fputs(kind, f);
-+	for (int i = 0; i < w.combo_count; i++) {
-+		fprintf(f, " %x", w.combo_keys[i]);
-+	}
-+	fputc('\n', f);
-+	fclose(f);
++	n += snprintf(text + n, sizeof(text) - n, "\n");
++	write_file("shellkeys.tsv", text, n);
 +}
 +
 +/* The window with the keyboard, if it is a native one */
@@ -5230,9 +5131,6 @@ index 0000000..1a3a9c1
 +	}
 +	if (w.x_source) {
 +		wl_event_source_remove(w.x_source);
-+	}
-+	if (w.wake_source) {
-+		wl_event_source_remove(w.wake_source);
 +	}
 +	struct request *request, *tmp;
 +	wl_list_for_each_safe(request, tmp, &w.requests, link) {
