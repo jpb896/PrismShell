@@ -2,13 +2,10 @@
  * for Linux applications.
  *
  * XP scales text and metrics with LogPixels and keeps 32x32 icons; Linux
- * toolkits follow Xft.dpi for their text the same way. GTK on X11 scales its
- * widgets only by whole factors, so from 192 DPI on it doubles them and keeps
- * the text at Xft.dpi; it learns the factor from XSETTINGS (session/xsettings.c).
- * Qt 6 scales everything by Xft.dpi, Qt 5 when it is asked to. With XP's ClearType, Linux applications
- * get subpixel rendering in XP's RGB order too (Xft.rgba and fontconfig).
- *
- * The X resources written here also give xterm the clipboard's keys. */
+ * toolkits follow Xft.dpi for their text the same way. GTK 3 scales its
+ * widgets only by whole factors (GDK_SCALE), so from 192 DPI on it doubles
+ * them and keeps the text at Xft.dpi. With XP's ClearType, Linux applications
+ * get subpixel rendering in XP's RGB order too (Xft.rgba and fontconfig). */
 #include "dpi.h"
 #include "w4w.h"
 
@@ -71,35 +68,13 @@ int dpi_cursor_size(int dpi)
     return dpi > 144 ? 64 : 32;
 }
 
-int dpi_gtk_scale(int dpi)
-{
-    return dpi >= 2 * DPI_DEFAULT ? dpi / DPI_DEFAULT : 1;
-}
-
-char **dpi_environment(char **env, int dpi)
+char **dpi_environment(char **env, int dpi, bool wayland)
 {
     char text[32];
     snprintf(text, sizeof(text), "%d", dpi_cursor_size(dpi));
     env = g_environ_setenv(env, "XCURSOR_SIZE", text, TRUE);
-    /* Qt 5.14 and later: the whole window by Xft.dpi, as Qt 6 does by itself,
-     * not the text alone. A user's own scaling stays. */
-    static const char *const qt[] = { "QT_ENABLE_HIGHDPI_SCALING", "QT_AUTO_SCREEN_SCALE_FACTOR", "QT_SCALE_FACTOR",
-                                      "QT_SCREEN_SCALE_FACTORS", "QT_FONT_DPI" };
-    bool own = false;
-    for (size_t i = 0; i < G_N_ELEMENTS(qt); i++)
-        own = own || g_environ_getenv(env, qt[i]);
-    if (dpi > DPI_DEFAULT && !own) {
-        env = g_environ_setenv(env, "QT_ENABLE_HIGHDPI_SCALING", "1", TRUE);
-        env = g_environ_setenv(env, "QT_SCALE_FACTOR_ROUNDING_POLICY", "PassThrough", FALSE);
-    }
-    return env;
-}
-
-char **dpi_gtk_environment(char **env, int dpi)
-{
-    char text[32];
-    int scale = dpi_gtk_scale(dpi);
-    if (scale > 1) {
+    int scale = dpi / DPI_DEFAULT;
+    if (scale >= 2 && !wayland) {
         snprintf(text, sizeof(text), "%d", scale);
         env = g_environ_setenv(env, "GDK_SCALE", text, TRUE);
         snprintf(text, sizeof(text), "%g", 1.0 / scale);
@@ -108,27 +83,10 @@ char **dpi_gtk_environment(char **env, int dpi)
     return env;
 }
 
-double dpi_output_scale(int dpi)
-{
-    /* wp_fractional_scale_v1 counts in 120ths. */
-    return dpi > DPI_DEFAULT ? (dpi * 120 + DPI_DEFAULT / 2) / DPI_DEFAULT / 120.0 : 1;
-}
-
 /* The resources set for ClearType; the marker lets a later session with
  * standard smoothing on the same X server take them back. */
 static const char *const CLEARTYPE[][2] = {
     { "Xft.rgba", "rgb" }, { "Xft.lcdfilter", "lcddefault" }, { "win4wine.cleartype", "1" } };
-
-/* xterm copies to and pastes from PRIMARY only, which no Windows program
- * reads or sets, and sends Ctrl+Shift+C on as Ctrl+C. These are the keys of
- * the other Linux terminals, and Windows' Shift+Insert. The name covers all of
- * xterm's classes; a user's XTerm*VT100.translations (UXTerm for uxterm) is
- * more specific and wins. */
-#define TERMINAL "*VT100.translations"
-static const char TERMINAL_KEYS[] = TERMINAL ":\t#override"
-    "\\n Ctrl Shift <Key>C: copy-selection(CLIPBOARD)"
-    "\\n Ctrl Shift <Key>V: insert-selection(CLIPBOARD)"
-    "\\n Shift <Key>Insert: insert-selection(CLIPBOARD)";
 
 /* A resource line's name: up to its first colon. */
 static char *resource_name(const char *line)
@@ -137,7 +95,7 @@ static char *resource_name(const char *line)
     return colon ? g_strndup(line, colon - line) : g_strdup(line);
 }
 
-void dpi_set_resources(xcb_connection_t *c, xcb_window_t root, int dpi, bool cleartype)
+void dpi_set_xft(xcb_connection_t *c, xcb_window_t root, int dpi, bool cleartype, const char *cursor_theme)
 {
     const char *name = "RESOURCE_MANAGER";
     xcb_intern_atom_reply_t *a = xcb_intern_atom_reply(c, xcb_intern_atom(c, 0, strlen(name), name), NULL);
@@ -161,13 +119,18 @@ void dpi_set_resources(xcb_connection_t *c, xcb_window_t root, int dpi, bool cle
         g_free(n);
     }
     GString *out = g_string_new(NULL);
-    bool own_keys = false; /* the user's, under the same name */
     for (guint i = 0; i < count; i++) {
         char *n = resource_name(lines[i]);
-        bool drop = !strcmp(n, "Xft.dpi") || !strcmp(lines[i], TERMINAL_KEYS);
-        own_keys = own_keys || (!drop && !strcmp(n, TERMINAL));
+        bool drop = !strcmp(n, "Xft.dpi");
         for (int k = 0; k < 3 && (cleartype || marked); k++)
             drop = drop || !strcmp(n, CLEARTYPE[k][0]);
+        /* a cursor theme chosen for this one, or left by an earlier session */
+        const char *value = strchr(lines[i], ':');
+        value = value ? value + 1 + strspn(value + 1, " \t") : "";
+        if (!strcmp(n, "Xcursor.theme"))
+            drop = cursor_theme || g_str_has_prefix(value, "win4wine-");
+        else if (!strcmp(n, "Xcursor.size"))
+            drop = cursor_theme != NULL;
         g_free(n);
         if (!drop)
             g_string_append_printf(out, "%s\n", lines[i]);
@@ -176,8 +139,9 @@ void dpi_set_resources(xcb_connection_t *c, xcb_window_t root, int dpi, bool cle
     g_string_append_printf(out, "Xft.dpi:\t%d\n", dpi);
     for (int k = 0; k < 3 && cleartype; k++)
         g_string_append_printf(out, "%s:\t%s\n", CLEARTYPE[k][0], CLEARTYPE[k][1]);
-    if (!own_keys)
-        g_string_append_printf(out, "%s\n", TERMINAL_KEYS);
+    /* Qt 6 takes the theme from here alone: libxcb-cursor knows no XCURSOR_THEME. */
+    if (cursor_theme)
+        g_string_append_printf(out, "Xcursor.theme:\t%s\nXcursor.size:\t%d\n", cursor_theme, dpi_cursor_size(dpi));
     xcb_change_property(c, XCB_PROP_MODE_REPLACE, root, resources, XCB_ATOM_STRING, 8, out->len, out->str);
     xcb_flush(c);
     g_string_free(out, TRUE);

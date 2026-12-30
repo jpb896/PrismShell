@@ -15,10 +15,6 @@
  * through .local/bridge/linux-apps-watch (session/linux-apps-watch.c), which
  * runs it again after every change to the application directories.
  *
- * win4wine's own settings window (session/setup-window.c) comes with them, into
- * the Settings folder: C:\xp\linux-apps\win4wine-settings.exe, and beside it
- * "setup-tool", through which it asks w4w setup-tool.
- *
  * relaunch.tsv, beside state.json, gives the proxy (bridge-wm/proxy.c) the
  * application a Linux window belongs to (Windows 7's jump lists and pinning).
  *
@@ -45,7 +41,6 @@
 #define SHELL_FOLDERS "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders"
 #define STATE "drive_c/xp/linux-apps"
 #define WINDOWS_STATE "C:\\xp\\linux-apps"
-#define SETTINGS "win4wine-settings.exe"
 
 static const int ICON_SIZES[] = { 16, 32, 48 };
 
@@ -779,6 +774,70 @@ static void put32(GByteArray *out, guint32 v)
     g_byte_array_append(out, b, 4);
 }
 
+/* Windows NT 3.51: Program Manager keeps a group and its icons in 64 KB, so
+ * they have 64 colours there. */
+static bool NT351;
+enum { COLOURS = 64 };
+
+static int SORT_CHANNEL;
+
+static int compare_channel(const void *a, const void *b)
+{
+    return ((const guint8 *)a)[SORT_CHANNEL] - ((const guint8 *)b)[SORT_CHANNEL];
+}
+
+/* COLOURS colours for the opaque pixels of IMAGE (BGRA): the box of pixels with
+ * the widest channel is halved until there are enough. */
+static void palette(const guint8 *image, int pixels, guint8 colours[COLOURS][4])
+{
+    guint8 *sorted = g_malloc(pixels * 4 + 1);
+    int start[COLOURS + 1], boxes = 1, count = 0;
+    for (int i = 0; i < pixels; i++)
+        if (image[i * 4 + 3] >= 128)
+            memcpy(sorted + count++ * 4, image + i * 4, 4);
+    start[0] = 0, start[1] = count;
+    while (boxes < COLOURS - 1) { /* the last colour stays black, for the masked pixels */
+        int best = 0, box = -1, channel = 0;
+        for (int b = 0; b < boxes; b++)
+            for (int c = 0; c < 3; c++) {
+                int low = 255, high = 0;
+                for (int i = start[b]; i < start[b + 1]; i++) {
+                    low = MIN(low, sorted[i * 4 + c]);
+                    high = MAX(high, sorted[i * 4 + c]);
+                }
+                if (high - low > best)
+                    best = high - low, box = b, channel = c;
+            }
+        if (box < 0)
+            break;
+        SORT_CHANNEL = channel;
+        qsort(sorted + start[box] * 4, start[box + 1] - start[box], 4, compare_channel);
+        memmove(start + box + 2, start + box + 1, (boxes - box) * sizeof(*start));
+        start[box + 1] = (start[box] + start[box + 2]) / 2;
+        boxes++;
+    }
+    memset(colours, 0, COLOURS * 4);
+    for (int b = 0; b < boxes; b++)
+        for (int c = 0; c < 3; c++) {
+            int sum = 0, n = start[b + 1] - start[b];
+            for (int i = start[b]; i < start[b + 1]; i++)
+                sum += sorted[i * 4 + c];
+            colours[b][c] = n ? (sum + n / 2) / n : 0;
+        }
+    g_free(sorted);
+}
+
+static int nearest(const guint8 *pixel, guint8 colours[COLOURS][4])
+{
+    int best = 0, least = G_MAXINT;
+    for (int i = 0; i < COLOURS; i++) {
+        int b = pixel[0] - colours[i][0], g = pixel[1] - colours[i][1], r = pixel[2] - colours[i][2];
+        if (b * b + g * g + r * r < least)
+            least = b * b + g * g + r * r, best = i;
+    }
+    return best;
+}
+
 /* An .ico file of 32-bit images (16, 32, 48 where present), with an AND mask for alpha 0. */
 static GByteArray *ico(guint8 *images[3])
 {
@@ -800,17 +859,30 @@ static GByteArray *ico(guint8 *images[3])
         put32(blob, size);
         put32(blob, size * 2);
         put16(blob, 1);
-        put16(blob, 32);
+        put16(blob, NT351 ? 8 : 32);
         put32(blob, 0);
-        put32(blob, size * size * 4 + mask_stride * size);
+        put32(blob, size * size * (NT351 ? 1 : 4) + mask_stride * size);
         for (int k = 0; k < 4; k++)
-            put32(blob, 0);
-        for (int y = size - 1; y >= 0; y--)
-            g_byte_array_append(blob, images[i] + y * size * 4, size * 4);
+            put32(blob, NT351 && k == 2 ? COLOURS : 0);
+        if (NT351) {
+            guint8 colours[COLOURS][4];
+            palette(images[i], size * size, colours);
+            g_byte_array_append(blob, colours[0], sizeof(colours));
+            for (int y = size - 1; y >= 0; y--)
+                for (int x = 0; x < size; x++) {
+                    const guint8 *pixel = images[i] + (y * size + x) * 4;
+                    guint8 index = COLOURS - 1;
+                    if (pixel[3] >= 128)
+                        index = nearest(pixel, colours);
+                    g_byte_array_append(blob, &index, 1);
+                }
+        } else
+            for (int y = size - 1; y >= 0; y--)
+                g_byte_array_append(blob, images[i] + y * size * 4, size * 4);
         for (int y = size - 1; y >= 0; y--) {
             guint8 *bits = g_malloc0(mask_stride);
             for (int x = 0; x < size; x++)
-                if (images[i][(y * size + x) * 4 + 3] == 0)
+                if (images[i][(y * size + x) * 4 + 3] < (NT351 ? 128 : 1))
                     bits[x / 8] |= 0x80 >> (x % 8);
             g_byte_array_append(blob, bits, mask_stride);
             g_free(bits);
@@ -818,7 +890,7 @@ static GByteArray *ico(guint8 *images[3])
         guint8 entry[4] = { size % 256, size % 256, 0, 0 };
         g_byte_array_append(header, entry, 4);
         put16(header, 1);
-        put16(header, 32);
+        put16(header, NT351 ? 8 : 32);
         put32(header, blob->len);
         put32(header, offset);
         offset += blob->len;
@@ -863,6 +935,39 @@ static bool make_icon(const char *name, const char *target)
 
 /* The menu ------------------------------------------------------------------------ */
 
+/* ARGS as one Windows command line (Python's subprocess.list2cmdline). */
+static char *quote(char **args)
+{
+    GString *out = g_string_new(NULL);
+    for (char **a = args; *a; a++) {
+        if (a != args)
+            g_string_append_c(out, ' ');
+        bool needquote = strchr(*a, ' ') || strchr(*a, '\t') || !**a;
+        if (needquote)
+            g_string_append_c(out, '"');
+        size_t backslashes = 0;
+        for (const char *c = *a; *c; c++) {
+            if (*c == '\\')
+                backslashes++;
+            else if (*c == '"') {
+                for (size_t i = 0; i < backslashes * 2; i++)
+                    g_string_append_c(out, '\\');
+                backslashes = 0;
+                g_string_append(out, "\\\"");
+            } else {
+                for (; backslashes; backslashes--)
+                    g_string_append_c(out, '\\');
+                g_string_append_c(out, *c);
+            }
+        }
+        for (size_t i = 0; i < backslashes * (needquote ? 2 : 1); i++)
+            g_string_append_c(out, '\\');
+        if (needquote)
+            g_string_append_c(out, '"');
+    }
+    return g_string_free(out, FALSE);
+}
+
 static char *windows_path_in(const char *prefix, const char *path)
 {
     char *drive = g_build_filename(prefix, "drive_c", NULL);
@@ -878,7 +983,6 @@ static char *windows_path_in(const char *prefix, const char *path)
 typedef struct {
     char *link, *launcher, *arguments, *directory, *description, *icon, *source, *hash;
     gint64 mtime;
-    bool own; /* launcher is a program of win4wine's in the state folder itself */
 } Item;
 
 static void item_free(Item *item)
@@ -998,7 +1102,7 @@ static GHashTable *wanted(void)
         Item *item = g_new0(Item, 1);
         item->link = *directory ? g_strdup_printf("%s\\%s.lnk", directory, link) : g_strdup_printf("%s.lnk", link);
         item->launcher = launcher_name(file_id);
-        item->arguments = list2cmdline(args);
+        item->arguments = quote(args);
         char *work = unescape(get(f->entry, "Path") ? get(f->entry, "Path") : "");
         if (work[0] == '/') {
             char *backslashed = replace_chars(work, "/", '\\');
@@ -1166,7 +1270,7 @@ static void save_relaunch(const Menu *m, GHashTable *links)
             continue;
         }
         char *launcher[] = { WINDOWS_STATE "\\linux-launch.exe", NULL };
-        char *quoted = list2cmdline(launcher);
+        char *quoted = quote(launcher);
         char *icon_file = g_strdup_printf("%s/icons/%s.ico", m->state_dir, file_id);
         char *icon = NULL;
         if (g_file_test(icon_file, G_FILE_TEST_IS_REGULAR)) {
@@ -1231,6 +1335,19 @@ static void save_relaunch(const Menu *m, GHashTable *links)
     g_ptr_array_free(rows, TRUE);
     g_ptr_array_free(ids, TRUE);
     g_hash_table_destroy(found);
+}
+
+static bool same_contents(const char *a, const char *b)
+{
+    char *x, *y;
+    gsize nx, ny;
+    bool same = g_file_get_contents(a, &x, &nx, NULL) && g_file_get_contents(b, &y, &ny, NULL) && nx == ny &&
+                !memcmp(x, y, nx);
+    if (same) {
+        g_free(x);
+        g_free(y);
+    }
+    return same;
 }
 
 static bool same_file(const char *a, const char *b)
@@ -1310,9 +1427,6 @@ static bool install_program(const char *target, const char *data, gsize length)
     return ok;
 }
 
-/* win4wine's settings window into the state folder and, as one more entry, into
- * LINKS; without the menu (NULL) only the program, which the session's daily
- * check opens. */
 /* "desktop-entry" and "run-command" beside the launcher: its --desktop starts
  * .desktop files with the one, its --run commands with the other. */
 static void add_opener(const Menu *m)
@@ -1331,41 +1445,6 @@ static void add_opener(const Menu *m)
         g_free(quoted);
     }
     g_free(self);
-}
-
-static void add_settings(const Menu *m, GHashTable *links)
-{
-    char *source = g_build_filename(checkout_root(), ".local/bridge/" SETTINGS, NULL), *data = NULL;
-    gsize length = 0;
-    if (g_file_get_contents(source, &data, &length, NULL)) {
-        char *target = g_build_filename(m->state_dir, SETTINGS, NULL);
-        char *tool = g_build_filename(m->state_dir, "setup-tool", NULL);
-        char *w4w = g_build_filename(checkout_root(), ".local/bin/w4w", NULL), *quoted = g_shell_quote(w4w);
-        char *script = g_strdup_printf("#!/bin/sh\nexec %s setup-tool \"$@\"\n", quoted);
-        if (install_program(target, data, length) && install_program(tool, script, strlen(script)) && links) {
-            Item *item = g_new0(Item, 1);
-            const char *folder = "Settings", *name = JAPANESE ? "win4wine の設定" : "win4wine Settings";
-            for (size_t i = 0; i < G_N_ELEMENTS(FOLDERS); i++)
-                if (!strcmp(FOLDERS[i][0], "Settings"))
-                    folder = FOLDERS[i][JAPANESE ? (WIN7 ? 3 : 1) : 2];
-            item->link = g_strdup_printf("%s\\%s.lnk", folder, name);
-            item->launcher = g_strdup(SETTINGS);
-            item->arguments = g_strdup("");
-            item->directory = g_strdup("");
-            item->description = g_strdup(JAPANESE ? "win4wine の更新と、シェルの切り替え" : "Update win4wine and switch shells");
-            item->icon = g_strdup("");
-            item->source = g_strdup("");
-            item->own = true;
-            g_hash_table_insert(links, g_strdup("win4wine-settings"), item);
-        }
-        g_free(script);
-        g_free(quoted);
-        g_free(w4w);
-        g_free(tool);
-        g_free(target);
-        g_free(data);
-    }
-    g_free(source);
 }
 
 static int compare_length_descending(const void *a, const void *b)
@@ -1496,7 +1575,6 @@ static void sync_menu(const Menu *m, bool remove, int *written, int *removed)
     load(m, old, hashes, folders);
     GHashTable *new = remove ? g_hash_table_new_full(g_str_hash, g_str_equal, g_free, (GDestroyNotify)item_free)
                              : wanted();
-    add_settings(m, remove ? NULL : new);
     if (!remove)
         add_opener(m);
     GHashTable *launchers = g_hash_table_new(g_str_hash, g_str_equal);
@@ -1505,9 +1583,13 @@ static void sync_menu(const Menu *m, bool remove, int *written, int *removed)
     g_hash_table_iter_init(&it, new);
     while (g_hash_table_iter_next(&it, &key, &value)) {
         Item *item = value;
-        if (!item->own)
-            g_hash_table_add(launchers, item->launcher);
+        g_hash_table_add(launchers, item->launcher);
         char *json = item_json(item, false);
+        if (NT351) { /* also where the icons had 32 bits */
+            char *salted = g_strconcat(json, " 64 colours", NULL);
+            g_free(json);
+            json = salted;
+        }
         item->hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, json, -1);
         g_free(json);
     }
@@ -1574,8 +1656,8 @@ static void sync_menu(const Menu *m, bool remove, int *written, int *removed)
         g_strfreev(parts);
         char *icon = g_strdup_printf("%s/%s.ico", icons, file_id);
         char *location = make_icon(item->icon, icon) ? windows_path_in(m->prefix, icon) : g_strdup("");
-        g_string_append_printf(lines, "%s\\%s\t%s\\%s%s\t%s\t%s\t%s\t%s\n", m->windows_programs, item->link,
-                               WINDOWS_STATE, item->own ? "" : "apps\\", item->launcher, item->arguments, item->directory, location,
+        g_string_append_printf(lines, "%s\\%s\t%s\\apps\\%s\t%s\t%s\t%s\t%s\n", m->windows_programs, item->link,
+                               WINDOWS_STATE, item->launcher, item->arguments, item->directory, location,
                                item->description);
         g_free(location);
         g_free(icon);
@@ -1821,35 +1903,6 @@ static bool is_login_shell(const char *program)
     return found;
 }
 
-/* The name of the program that the shell script PATH ends in: its last line that
- * begins with "exec", as in Debian's /usr/bin/firefox, which starts firefox-esr.
- * NULL if there is none, or a variable names it. */
-static char *script_runs(const char *path)
-{
-    GMappedFile *file = g_mapped_file_new(path, FALSE, NULL);
-    const char *data = file ? g_mapped_file_get_contents(file) : NULL;
-    gsize length = data ? g_mapped_file_get_length(file) : 0;
-    char *name = NULL;
-    if (length > 2 && length < 65536 && !memcmp(data, "#!", 2)) {
-        char *text = g_strndup(data, length), **lines = g_strsplit(text, "\n", -1);
-        for (int i = g_strv_length(lines) - 1; i > 0 && !name; i--)
-            if (g_str_has_prefix(g_strstrip(lines[i]), "exec ")) {
-                char *word = g_strchug(lines[i] + strlen("exec "));
-                word[strcspn(word, " \t;")] = 0;
-                name = g_path_get_basename(word);
-            }
-        g_strfreev(lines);
-        g_free(text);
-    }
-    if (file)
-        g_mapped_file_unref(file);
-    if (name && (!g_ascii_isalnum(*name) || strpbrk(name, "$`\"'\\"))) {
-        g_free(name);
-        name = NULL;
-    }
-    return name;
-}
-
 /* The arguments that start the command NAME: its program, in a terminal if it
  * opens no window. NULL: there is none. HOLD: the terminal waits for a key at
  * the end, to let the output be read. An application's entry says what the
@@ -1865,19 +1918,16 @@ static char **typed_command(const char *name, bool *terminal, bool *hold)
     GPtrArray *ids = sorted_keys(apps);
     if (program) {
         bool window = false, text = false;
-        char *base = g_path_get_basename(program), *inner = script_runs(program);
-        char *inner_program = inner ? g_find_program_in_path(inner) : NULL;
+        char *base = g_path_get_basename(program);
         for (guint i = 0; i < ids->len; i++) {
             Found *f = g_hash_table_lookup(apps, ids->pdata[i]);
-            if (entry_runs(f->entry, base) || (inner && entry_runs(f->entry, inner)))
+            if (entry_runs(f->entry, base))
                 *(boolean(f->entry, "Terminal") ? &text : &window) = true;
         }
-        *terminal = !window && (text || !(opens_windows(program) || (inner_program && opens_windows(inner_program))));
+        *terminal = !window && (text || !opens_windows(program));
         *hold = *terminal && !text && !is_login_shell(program);
         args = strv_new(program, NULL);
         g_free(base);
-        g_free(inner);
-        g_free(inner_program);
     } else
         /* An application whose program is not in PATH (Flatpak). */
         for (guint i = 0; i < ids->len && !args; i++) {
@@ -2008,12 +2058,17 @@ int main(int argc, char **argv)
         return 1;
     }
     bool marked = false;
-    const char *markers[] = { "xp-shell.json", "reactos-shell.json", "win7-shell.json", "win2k-shell.json" };
+    const char *markers[] = { "xp-shell.json", "reactos-shell.json", "win7-shell.json", "vista-shell.json", "win8-shell.json", "win81-shell.json", "win10-shell.json", "win1507-shell.json", "win2k-shell.json", "nt4-shell.json", "winme-shell.json", "win98-shell.json", "win95-shell.json", "nt351-shell.json", "wfw311-shell.json", "win211-shell.json", "win101-shell.json" };
     for (size_t i = 0; i < G_N_ELEMENTS(markers); i++) {
         char *marker = g_build_filename(real, markers[i], NULL);
         marked |= is_file(marker);
-        if (!strcmp(markers[i], "win7-shell.json"))
-            WIN7 = is_file(marker);
+        if (!strcmp(markers[i], "win7-shell.json") || !strcmp(markers[i], "vista-shell.json") ||
+            !strcmp(markers[i], "win8-shell.json") || !strcmp(markers[i], "win81-shell.json") ||
+            !strcmp(markers[i], "win10-shell.json") || !strcmp(markers[i], "win1507-shell.json"))
+            WIN7 |= is_file(marker);
+        if (!strcmp(markers[i], "nt351-shell.json") || !strcmp(markers[i], "wfw311-shell.json") ||
+            !strcmp(markers[i], "win211-shell.json") || !strcmp(markers[i], "win101-shell.json"))
+            NT351 |= is_file(marker);
         g_free(marker);
     }
     if (!marked) {
