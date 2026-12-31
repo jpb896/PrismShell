@@ -1,0 +1,51 @@
+From: Claude <noreply@anthropic.com>
+Subject: [PATCH] kernelbase: HKEY_CLASSES_ROOT has the classes of the user, too
+
+RegOpenKeyExW: a key that is not in HKEY_LOCAL_MACHINE\Software\Classes is
+opened in HKEY_CURRENT_USER\Software\Classes. "Open With" registers a program
+picked with "Browse..." there and then looks it up in HKEY_CLASSES_ROOT; it
+found nothing and did not add the program. It is not Windows' whole merged
+view: a key in both places shows only the machine's values.
+
+Origin: win4wine.
+---
+ dlls/kernelbase/registry.c | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/kernelbase/registry.c b/dlls/kernelbase/registry.c
+index 99f15fa..71e56e0 100644
+--- a/dlls/kernelbase/registry.c
++++ b/dlls/kernelbase/registry.c
+@@ -665,7 +665,9 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegCreateKeyExA( HKEY hkey, LPCSTR name, DWORD
+  */
+ LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExW( HKEY hkey, LPCWSTR name, DWORD options, REGSAM access, PHKEY retkey )
+ {
++    const BOOL classes = HandleToUlong(hkey) == HandleToUlong(HKEY_CLASSES_ROOT);
+     UNICODE_STRING nameW;
++    NTSTATUS status;
+ 
+     if (retkey && (!name || !name[0]) &&
+         (HandleToUlong(hkey) >= HandleToUlong(HKEY_SPECIAL_ROOT_FIRST)) &&
+@@ -683,7 +685,21 @@ LSTATUS WINAPI DECLSPEC_HOTPATCH RegOpenKeyExW( HKEY hkey, LPCWSTR name, DWORD o
+     if (!(hkey = get_special_root_hkey( hkey ))) return ERROR_INVALID_HANDLE;
+ 
+     RtlInitUnicodeString( &nameW, name );
+-    return RtlNtStatusToDosError( open_key( retkey, hkey, &nameW, options, access, FALSE ) );
++    status = open_key( retkey, hkey, &nameW, options, access, FALSE );
++    if (status == STATUS_OBJECT_NAME_NOT_FOUND && classes)
++    {
++        /* HKEY_CLASSES_ROOT has the user's own classes, too */
++        HKEY user_classes, user = get_special_root_hkey( HKEY_CURRENT_USER );
++
++        RtlInitUnicodeString( &nameW, L"Software\\Classes" );
++        if (user && !open_key( &user_classes, user, &nameW, 0, MAXIMUM_ALLOWED, FALSE ))
++        {
++            RtlInitUnicodeString( &nameW, name );
++            status = open_key( retkey, user_classes, &nameW, options, access, FALSE );
++            NtClose( user_classes );
++        }
++    }
++    return RtlNtStatusToDosError( status );
+ }
+ 
+ 

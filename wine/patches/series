@@ -846,3 +846,6 @@ wine-fixes/win32u-narrow-window-region.patch
 0654-vista-appearance-pages.patch
 0655-minimize-and-start-button-edge.patch
 0656-window-color-settings.patch
+0657-kernelbase-user-classes.patch
+0658-shell32-user-choice.patch
+0659-uxtheme-default-text-color.patch

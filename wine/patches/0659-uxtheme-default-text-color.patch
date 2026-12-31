@@ -1,0 +1,28 @@
+From: Claude <noreply@anthropic.com>
+Subject: [PATCH] uxtheme: Theme text without a colour of its own is black
+
+As in Windows' uxtheme. Windows Vista's comctl32 sets the colour of links for
+the tab under the pointer, which Wine then used for the text (Task Manager).
+Only in the shells with their own comctl32.
+
+Origin: win4wine.
+---
+ dlls/uxtheme/draw.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/uxtheme/draw.c b/dlls/uxtheme/draw.c
+index d8c275d..beedf0c 100644
+--- a/dlls/uxtheme/draw.c
++++ b/dlls/uxtheme/draw.c
+@@ -2403,8 +2403,10 @@ HRESULT WINAPI DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId
+     }
+ 
+     if(!options || !(options->dwFlags & DTT_TEXTCOLOR)) {
++        /* Windows takes black, not the colour of the device context, which Windows Vista's tab control
++         * makes that of links under the pointer */
+         if(FAILED(GetThemeColor(hTheme, iPartId, iStateId, TMT_TEXTCOLOR, &textColor)))
+-            textColor = GetTextColor(hdc);
++            textColor = win4wine_external_shell() ? 0 : GetTextColor(hdc);
+     }
+ 
+     hr = GetThemeFont(hTheme, hdc, iPartId, iStateId, fontProp, &logfont);
