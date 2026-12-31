@@ -1,0 +1,318 @@
+From: Claude <noreply@anthropic.com>
+Subject: [PATCH] dwmapi, user32: the window color settings of Windows Vista to 8.1 work
+
+Purpose: "Window Color and Appearance" of Windows Vista changed nothing, Windows 7's had
+no "Enable transparency" and no name for the default color, and the taskbars of Windows 8
+and 8.1 did not follow the color.
+
+Windows behavior: dwmapi's function 104 (Vista) takes the color, whether glass is opaque,
+and whether this is a preview; 131 (7 and later) takes a structure and the last of these.
+A preview only changes what is drawn. Else the values go to HKCU\Software\Microsoft\
+Windows\DWM and all windows get WM_DWMCOLORIZATIONCOLORCHANGED. Function 107 describes the
+state of the compositor to the pages of Vista and 7 with three values, to those of 8 and
+8.1 with two. The taskbar of Windows 8 has the color of the active frames at 75%, that of
+8.1 (accent state 2 without flag 2) at 50%, whatever the other settings are.
+
+Wine before: 104 did nothing, 131 stored previews too, 107 answered Vista only, and the
+color of an accent was the one from when it was set.
+
+Change: the values of a preview are kept in a volatile key, HKCU\Software\Wine\
+Colorization Preview, which is read first and goes away when a color is applied; frames of
+Windows 8 are drawn again; accents take the compositor's current color.
+
+Evidence: calls read in the disassembly of Vista SP2's and 7 SP1's themecpl.dll, dwmapi.dll
+and uDWM.dll and of 8's and 8.1's themecpl.dll and explorer.exe; the taskbars measured on
+Windows 8 and on 8.1 with four sets of values: at most one level of difference.
+
+Origin: win4wine.
+---
+ dlls/dwmapi/dwmapi_main.c | 92 ++++++++++++++++++++++++++++++-----------------
+ dlls/user32/bands.c       |  5 +--
+ include/wine/glass.h      | 56 ++++++++++++++++-------------
+ 3 files changed, 95 insertions(+), 58 deletions(-)
+
+diff --git a/dlls/dwmapi/dwmapi_main.c b/dlls/dwmapi/dwmapi_main.c
+index 5de826d..f1faa63 100644
+--- a/dlls/dwmapi/dwmapi_main.c
++++ b/dlls/dwmapi/dwmapi_main.c
+@@ -823,7 +823,7 @@ static const struct
+ 
+ HRESULT WINAPI DwmpGetColorizationParameters(void *params)
+ {
+-    DWORD *values = params, value, size;
++    DWORD *values = params, value;
+     UINT i;
+ 
+     if (!win4wine_composited())
+@@ -838,9 +838,7 @@ HRESULT WINAPI DwmpGetColorizationParameters(void *params)
+     values[0] = values[1] = win4wine_colorization(NULL);
+     for (i = 1; i < ARRAY_SIZE(colorization_values); i++)
+     {
+-        size = sizeof(value);
+-        if (!RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", colorization_values[i].name,
+-                          RRF_RT_REG_DWORD, NULL, &value, &size)) values[i] = value;
++        if (win4wine_colorization_value(colorization_values[i].name, &value)) values[i] = value;
+         else if (i > 1) values[i] = colorization_values[i].initial;
+     }
+     return S_OK;
+@@ -932,42 +930,72 @@ HRESULT WINAPI DwmpSetAssessmentUsage(void)
+  *           DwmpSetColorizationColor         (DWMAPI.104)
+  *           DwmpSetColorizationParameters         (DWMAPI.131)
+  *
+- * Windows Vista's Explorer sets the window colour of its theme with the first
+- * when it starts: there the colour stays the one of the user's settings.
+- * Windows 7's themeui.dll sets that of a theme or of Window Color with the
+- * second, whose values are DwmpGetColorizationParameters'; Windows keeps them
+- * in the registry. No public description.
++ * Themes and Window Color set the window colour: Windows Vista's with the
++ * first, the colour and whether glass is opaque, and those of Windows 7 and
++ * later with the second, whose values are DwmpGetColorizationParameters'. The
++ * last argument is whether it is a preview, while the user tries colours: only
++ * what is drawn changes then. Else Windows keeps the values in the registry, and
++ * tells all windows. No public description.
+  */
+-HRESULT WINAPI DwmpSetColorizationColor(DWORD color, DWORD arg2, DWORD arg3)
++static BOOL CALLBACK colorization_changed( HWND hwnd, LPARAM color )
+ {
+-    TRACE( "%#lx, %#lx, %#lx\n", color, arg2, arg3 );
+-    return S_OK;
++    BOOL opaque;
++
++    win4wine_colorization( &opaque );
++    PostMessageW( hwnd, WM_DWMCOLORIZATIONCOLORCHANGED, color, opaque );
++    return TRUE;
+ }
+ 
+-static BOOL CALLBACK colorization_changed( HWND hwnd, LPARAM color )
++/* Windows 8's frames are drawn with the colour itself */
++static BOOL CALLBACK colorization_redraw( HWND hwnd, LPARAM lparam )
+ {
+-    PostMessageW( hwnd, WM_DWMCOLORIZATIONCOLORCHANGED, color, win4wine_user_tint( TRUE ) >> 24 == 255 );
++    if (IsWindowVisible( hwnd ) && !IsIconic( hwnd ))
++        RedrawWindow( hwnd, NULL, 0, RDW_INVALIDATE | RDW_FRAME | RDW_NOCHILDREN );
+     return TRUE;
+ }
+ 
+-HRESULT WINAPI DwmpSetColorizationParameters(const void *params, DWORD arg2)
++static HRESULT set_colorization( const DWORD *values, UINT mask, BOOL preview )
+ {
+-    const DWORD *values = params;
++    HKEY key;
++    LSTATUS status;
+     UINT i;
+ 
+-    TRACE( "%p, %#lx\n", params, arg2 );
+-    if (!params) return E_INVALIDARG;
++    if (preview)
++        status = RegCreateKeyExW( HKEY_CURRENT_USER, COLORIZATION_PREVIEW_KEY, 0, NULL, REG_OPTION_VOLATILE,
++                                  KEY_SET_VALUE, NULL, &key, NULL );
++    else
++        status = RegCreateKeyExW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", 0, NULL, 0,
++                                  KEY_SET_VALUE, NULL, &key, NULL );
++    if (status) return HRESULT_FROM_WIN32( status );
+     for (i = 0; i < ARRAY_SIZE(colorization_values); i++)
+-        RegSetKeyValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", colorization_values[i].name,
+-                         REG_DWORD, &values[i], sizeof(DWORD) );
+-    if (win4wine_compositor())
+-    {
+-        win4wine_set_composition( win4wine_composited() );
+-        EnumWindows( colorization_changed, values[0] );
+-    }
++        if (mask & (1 << i))
++            RegSetValueExW( key, colorization_values[i].name, 0, REG_DWORD, (const BYTE *)&values[i], sizeof(DWORD) );
++    RegCloseKey( key );
++    if (!preview) RegDeleteKeyW( HKEY_CURRENT_USER, COLORIZATION_PREVIEW_KEY );
++
++    if (!win4wine_compositor()) return S_OK;
++    win4wine_set_composition( win4wine_composited() );
++    if (win4wine_flat_glass()) EnumWindows( colorization_redraw, 0 );
++    if (!preview) EnumWindows( colorization_changed, values[0] );
+     return S_OK;
+ }
+ 
++HRESULT WINAPI DwmpSetColorizationColor( DWORD color, BOOL opaque, BOOL preview )
++{
++    DWORD values[ARRAY_SIZE(colorization_values)] = { color };
++
++    TRACE( "%#lx, %d, %d\n", color, opaque, preview );
++    values[6] = !!opaque;
++    return set_colorization( values, 1 | 1 << 6, preview );
++}
++
++HRESULT WINAPI DwmpSetColorizationParameters( const void *params, BOOL preview )
++{
++    TRACE( "%p, %d\n", params, preview );
++    if (!params) return E_INVALIDARG;
++    return set_colorization( params, (1 << ARRAY_SIZE(colorization_values)) - 1, preview );
++}
++
+ /**********************************************************************
+  *           DwmpStartOrStopFlip3D         (DWMAPI.105)
+  *
+@@ -988,10 +1016,10 @@ HRESULT WINAPI DwmpStartOrStopFlip3D(void)
+ /**********************************************************************
+  *           DwmpGetGlobalState         (DWMAPI.107)
+  *
+- * Windows Vista's "Window Color and Appearance" has "Enable transparency" and marks
+- * the chosen color where the first two of the values are set, and says that
+- * transparency can make the computer slower unless the third one is 2. Later
+- * versions of Windows get no state.
++ * "Window Color and Appearance" of Windows Vista and 7 has "Enable transparency"
++ * and marks the chosen color where the first two of the values are set, and says
++ * that transparency can make the computer slower unless the third one is 2.
++ * Windows 8's asks for the first two only.
+  */
+ struct dwm_global_state
+ {
+@@ -1005,10 +1033,10 @@ HRESULT WINAPI DwmpGetGlobalState(void *arg)
+     struct dwm_global_state *state = arg;
+ 
+     TRACE( "%p\n", state );
+-    if (!win4wine_vista_glass()) return E_NOTIMPL;
+-    if (!state || state->size < sizeof(*state)) return E_INVALIDARG;
++    if (!win4wine_compositor()) return E_NOTIMPL;
++    if (!state || state->size < offsetof(struct dwm_global_state, values[2])) return E_INVALIDARG;
+     state->values[0] = state->values[1] = win4wine_composited();
+-    state->values[2] = 1;
++    if (state->size >= sizeof(*state)) state->values[2] = vista_shell() ? 1 : 2;
+     return S_OK;
+ }
+ 
+diff --git a/dlls/user32/bands.c b/dlls/user32/bands.c
+index 6367585..85ffcb1 100644
+--- a/dlls/user32/bands.c
++++ b/dlls/user32/bands.c
+@@ -416,7 +416,7 @@ enum { WCA_CLOAK = 17, WCA_CLOAKED = 18, WCA_ACCENT_POLICY = 19, WCA_ACCENT_MOVE
+ struct accent_policy
+ {
+     DWORD state;   /* 0 none, 1 an opaque colour, 2 a translucent one, 3 blur, 4 the windows' colour (the taskbar) */
+-    DWORD flags;
++    DWORD flags;   /* 2: COLOUR counts; Windows 8.1's taskbar has state 2 without it for the windows' colour */
+     DWORD colour;  /* ABGR */
+     DWORD animation;
+ };
+@@ -465,7 +465,8 @@ static BOOL set_accent( HWND hwnd, const struct accent_policy *accent )
+     if (!win4wine_composited()) return FALSE;
+     if (accent->state == 1) colour |= 0xff000000;
+     if (accent->state) params.blur = 1;
+-    if (accent->state == 4) params.tint = win4wine_premultiply( win4wine_colorization( NULL ), 100 );
++    if (accent->state == 4 || (accent->state == 2 && !(accent->flags & 2) && NtCurrentTeb()->Peb->OSMajorVersion == 6))
++        params.tint = GLASS_TINT_USER;
+     else if (accent->state == 3) params.state = GLASS_ACCENT_BLUR;
+     else
+         params.tint = win4wine_premultiply( (colour & 0xff00ff00) | (colour & 0xff) << 16 | (colour >> 16 & 0xff), 100 );
+diff --git a/include/wine/glass.h b/include/wine/glass.h
+index df0ff9a..b7f6215 100644
+--- a/include/wine/glass.h
++++ b/include/wine/glass.h
+@@ -15,6 +15,7 @@
+ #ifndef __WINE_WINE_GLASS_H
+ #define __WINE_WINE_GLASS_H
+ 
++#include "winternl.h"
+ #include "wine/win4wine.h"
+ 
+ #define GLASS_X11DRV_ESCAPE 6789
+@@ -207,22 +208,33 @@ static inline BOOL win4wine_vista_glass(void)
+     return win4wine_shell_version_is( "vista" );
+ }
+ 
++/* What Window Color shows before it is applied: the values of DWM's key that a
++ * page sets for a preview, which DWM keeps to itself (dwmapi writes them) */
++#define COLORIZATION_PREVIEW_KEY L"Software\\Wine\\Colorization Preview"
++
++/* One of the window colour's values: the preview's, or the user's own */
++static inline BOOL win4wine_colorization_value( const WCHAR *name, DWORD *value )
++{
++    DWORD data, size = sizeof(data);
++
++    if (RegGetValueW( HKEY_CURRENT_USER, COLORIZATION_PREVIEW_KEY, name, RRF_RT_REG_DWORD, NULL, &data, &size ))
++    {
++        size = sizeof(data);
++        if (RegGetValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", name, RRF_RT_REG_DWORD, NULL,
++                          &data, &size )) return FALSE;
++    }
++    *value = data;
++    return TRUE;
++}
++
+ /* The window colour of the user's settings (ARGB, not premultiplied), else
+  * the one that the shell's Windows starts with */
+ static inline DWORD win4wine_colorization( BOOL *opaque )
+ {
+-    static const WCHAR key[] = L"Software\\Microsoft\\Windows\\DWM";
+-    DWORD color, blend = 0, size = sizeof(color);
++    DWORD color, blend;
+ 
+-    if (opaque)
+-    {
+-        if (RegGetValueW( HKEY_CURRENT_USER, key, L"ColorizationOpaqueBlend", RRF_RT_REG_DWORD, NULL, &blend, &size ))
+-            blend = 0;
+-        *opaque = blend != 0;
+-        size = sizeof(color);
+-    }
+-    if (!RegGetValueW( HKEY_CURRENT_USER, key, L"ColorizationColor", RRF_RT_REG_DWORD, NULL, &color, &size ))
+-        return color;
++    if (opaque) *opaque = win4wine_colorization_value( L"ColorizationOpaqueBlend", &blend ) && blend;
++    if (win4wine_colorization_value( L"ColorizationColor", &color )) return color;
+     if (win4wine_vista_glass()) return 0x45409efe;
+     if (win4wine_flat_glass()) return 0xc465b3f3;
+     return 0x6b74b8fc;
+@@ -253,22 +265,16 @@ static inline DWORD win4wine_maximized_tint(void)
+ static inline void win4wine_glass_mix( INT mix[3] )
+ {
+     static const WCHAR *const names[] = { L"ColorizationColorBalance", L"ColorizationAfterglowBalance", L"ColorizationBlurBalance" };
+-    DWORD value, size, i, balance[3] = { 8, 43, 49 }, afterglow;
++    DWORD value, i, balance[3] = { 8, 43, 49 }, afterglow;
+     BOOL opaque;
+ 
+     memset( mix, 0, 3 * sizeof(*mix) );
+     if (win4wine_flat_glass() || win4wine_vista_glass()) return;
+     mix[0] = afterglow = win4wine_colorization( &opaque );
+     if (opaque) { mix[0] = 0; return; }
+-    size = sizeof(value);
+-    if (!RegGetValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"ColorizationAfterglow",
+-                       RRF_RT_REG_DWORD, NULL, &value, &size )) afterglow = value;
++    if (win4wine_colorization_value( L"ColorizationAfterglow", &value )) afterglow = value;
+     for (i = 0; i < 3; i++)
+-    {
+-        size = sizeof(value);
+-        if (!RegGetValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", names[i], RRF_RT_REG_DWORD,
+-                           NULL, &value, &size ) && value <= 100) balance[i] = value;
+-    }
++        if (win4wine_colorization_value( names[i], &value ) && value <= 100) balance[i] = value;
+     mix[1] = afterglow;
+     mix[2] = balance[0] | balance[1] << 8 | balance[2] << 16;
+ }
+@@ -278,25 +284,27 @@ static inline void win4wine_glass_mix( INT mix[3] )
+  * inactive window has a grey of its own. */
+ static inline DWORD win4wine_frame_tint( BOOL active )
+ {
+-    DWORD color = win4wine_colorization( NULL ), balance = 78, size = sizeof(balance), i, mixed = 0xff000000;
++    DWORD color = win4wine_colorization( NULL ), balance = 78, i, mixed = 0xff000000;
+ 
+     if (!win4wine_flat_glass()) return active ? GLASS_TINT_USER : GLASS_TINT_INACTIVE;
+     if (!active) return 0xffebebeb;
+-    if (RegGetValueW( HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"ColorizationColorBalance",
+-                      RRF_RT_REG_DWORD, NULL, &balance, &size ) || balance > 100) balance = 78;
++    if (!win4wine_colorization_value( L"ColorizationColorBalance", &balance ) || balance > 100) balance = 78;
+     for (i = 0; i < 24; i += 8) mixed |= ((color >> i & 255) * balance + 217 * (100 - balance) + 50) / 100 << i;
+     return mixed;
+ }
+ 
+ /* The window colour as the compositor draws it, premultiplied: without
+  * transparency ("Enable transparency" in Window Color) mixed with white, on
+- * Vista with a light grey */
++ * Vista with a light grey. The taskbar of Windows 8 and 8.1 has the frames'
++ * colour, three quarters and half of it, whatever the other settings are. */
+ static inline DWORD win4wine_user_tint( BOOL active )
+ {
+     BOOL opaque;
+     DWORD color = win4wine_colorization( &opaque );
+     UINT i, alpha = (color >> 24) * (active ? 100 : 50) / 100, back = win4wine_vista_glass() ? 216 : 255;
+ 
++    if (win4wine_flat_glass() && NtCurrentTeb()->Peb->OSMajorVersion == 6)
++        return win4wine_premultiply( win4wine_frame_tint( TRUE ), NtCurrentTeb()->Peb->OSMinorVersion == 2 ? 75 : 50 );
+     if (!opaque) return win4wine_premultiply( color, active ? 100 : 50 );
+     for (i = 0; i < 24; i += 8)
+         color = (color & ~(0xffu << i)) | ((color >> i & 255) * alpha + back * (255 - alpha)) / 255 << i;
