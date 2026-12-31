@@ -3014,10 +3014,12 @@ static void manage_window(xcb_window_t w, int iconic)
         GROW(clients, client_count, client_capacity);
         clients[client_count++] = client;
         /* Left and right clicks activate a window, as on XP (a right click
-         * on the desktop opens its menu, which then needs the keyboard). */
+         * on the desktop opens its menu, which then needs the keyboard),
+         * whatever keys are held: Num Lock counts as one, and with it on a
+         * click left the window below and the keyboard where it was. */
         for (uint8_t button = 1; button <= 3; button += 2)
             xcb_grab_button(conn, 1, w, XCB_EVENT_MASK_BUTTON_PRESS, XCB_GRAB_MODE_SYNC, XCB_GRAB_MODE_ASYNC,
-                            XCB_NONE, XCB_NONE, button, 0);
+                            XCB_NONE, XCB_NONE, button, XCB_MOD_MASK_ANY);
         refresh(client, 0);
     }
     else update_kind(client);

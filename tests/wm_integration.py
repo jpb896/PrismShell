@@ -165,6 +165,15 @@ try:
         windows.remove(owner)
         d.flush()
         wait(lambda: prop(root, '_NET_ACTIVE_WINDOW') == [first.id], f'{kind} owner closed')
+    # Lock keys and held keys do not keep a click from activating: Num Lock is a modifier for X.
+    for key in ('Num_Lock', 'shift', 'ctrl'):
+        subprocess.run(['xdotool', 'mousemove', '10', str(g.height - 10), 'click', '1'], check=True)
+        wait(lambda: d.get_input_focus().focus.id == dock.id, f'taskbar clicked before {key}')
+        held = key != 'Num_Lock'
+        subprocess.run(['xdotool', 'keydown' if held else 'key', key], check=True)
+        subprocess.run(['xdotool', 'mousemove', '100', '250', 'click', '1'], check=True)
+        subprocess.run(['xdotool', 'keyup' if held else 'key', key], check=True)
+        wait(lambda: prop(root, '_NET_ACTIVE_WINDOW') == [first.id], f'window clicked with {key}')
     # Explorer asks for its taskbar as it closes the Start menu, just after a
     # click elsewhere: the clicked window stays active. After a key it may.
     def ask_for_taskbar():
