@@ -125,6 +125,7 @@ Microsoft のファイルは同梱していません。お手元の ISO から�
 
 **Linux との統合**
 - Linux のアプリが Windows のウィンドウデザインと統合され、タスクバー、Alt+Tab、スタートメニューから使えます
+- Vista 以降では、Linux のアプリを「プログラムから開く」と「既定のプログラム」で選べます
 - Qt と GTK（2 と 3）のアプリのボタン、メニュー、一覧なども、シェルのテーマで描きます（[docs/qt.md](docs/qt.md)、[docs/gtk.md](docs/gtk.md)）
 - トレイアイコンは通知領域に表示されます。ネットワーク、音量、バッテリーのアイコンも出ます
 - コントロールパネルで Linux の設定が可能です（日付と時刻、画面、サウンド、マウス、キーボード、電源、ネットワーク、ユーザーアカウントなど）
@@ -207,7 +208,7 @@ cd ~/win4wine
 ```text
 LightDM ─ ログオン画面 (greeter/)
    └─ シェルのセッション (session/supervisor.c)
-        ├─ Wine 11.0 + 656 本のパッチ (wine/patches/)
+        ├─ Wine 11.0 + 659 本のパッチ (wine/patches/)
         │    └─ explorer.exe, shell32.dll, …（ISO から取り出したもの。ReactOS のシェルでは ReactOS のもの）
         ├─ bridge-wm: X11 のウィンドウマネージャー + Win32 の代理ウィンドウ (bridge-wm/)
         │    （Wayland のセッションでは、ウィンドウマネージャーの代わりにパッチを当てた labwc。wayland/）

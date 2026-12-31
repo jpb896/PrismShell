@@ -295,7 +295,16 @@ Python 版（`tray.py`）でした。`tests/tray_host.py` が、自前の Status
 - XDG の `applications` の desktop entry を読み、表示するアプリごとに、prefix の共通の Programs にショートカットを置きます。
   名前には ` (Linux)` を付け、分類（Categories）から XP のフォルダ（アクセサリ、インターネットなど）に入れます。
 - ショートカットの先は `linux-launch.exe`（`session/linux-launch.c`）で、`/usr/bin/env` 経由で Linux のプログラムを起動します。
-  アイコンはアイコンテーマから .ico を作ります。
+  アイコンはアイコンテーマから .ico を作ります。アプリごとに `apps\<ID>.exe` という写しを作り、アプリの名前とアイコンを
+  リソースに入れます（`linux-links.exe` の `!program`）。「プログラムから開く」などの一覧はこれを表示します。
+- Vista 以降のシェルでは、desktop entry の `MimeType` を Windows の関連付けとして登録します。MIME の型から拡張子への対応は
+  shared-mime-info の `globs2` と `aliases` から取り、「既定のプログラム」（`RegisteredApplications` と `Capabilities`）、
+  `OpenWithProgids`、プロトコル（`x-scheme-handler/…`）に書きます。prefix の中で開けるものがない拡張子とプロトコルには、
+  Linux の既定のアプリを割り当てます。.exe や .lnk など Windows 自身のものは登録しません。
+  登録したものは `types.tsv` に記録し、変わった分だけを書き、`--remove` で元に戻します。`--types` で一覧を出します。
+  Windows 側での選択は、Linux の `mimeapps.list` には書きません。
+- `apps\<ID>.exe` にファイルやアドレスを渡すと（関連付け、「参照」で選んだとき、ドロップ）、横の `open-with`
+  （`linux-apps --with`）が、そのアプリの `Exec` の `%f`、`%u` などに Linux のパスか URI を入れて起動します。
 - 作ったものは `C:\xp\linux-apps\state.json` に記録し、消えたアプリの分だけを片付けます。セッション中は
   `session/linux-apps-watch.c` が inotify で見張り、パッケージの導入・削除のたびに `linux-apps.c` を起動し直します。
 

@@ -192,6 +192,51 @@ def check_run(base, system):
             file.unlink()
 
 
+def check_types(base, system):
+    """--types: what is registered in the prefixes of Windows Vista and later; --with: a file or an address."""
+    share = base / 'types'
+    (share / 'applications').mkdir(parents=True)
+    (share / 'mime').mkdir()
+    (share / 'mime/globs2').write_text('50:text/x-w4w:*.w4w\n50:text/x-w4w:*.tar.w4w\n50:text/x-w4w:*.exe\n'
+                                       '80:text/x-other:*.w4w\n')
+    (share / 'mime/aliases').write_text('text/x-w4w-old text/x-w4w\n')
+    ran, reply = base / 'with', base / 'with-reply'
+    record = share / 'record'
+    record.write_text(f'#!/bin/sh\nfor a; do echo "$a"; done > "{ran}.new"; mv "{ran}.new" "{ran}"\n')
+    record.chmod(0o755)
+    entry(share / 'applications', 'w4w-file.desktop', f'Name=File\nExec={record} a %f b\nMimeType=text/x-w4w-old;\n')
+    entry(share / 'applications', 'w4w-url.desktop', f'Name=Url\nExec={record} %U\nMimeType=x-scheme-handler/w4w;\n')
+    entry(share / 'applications', 'w4w-none.desktop', f'Name=None\nExec={record}\n')
+    saved = os.environ['XDG_DATA_DIRS']
+    os.environ['XDG_DATA_DIRS'] = f'{share}:{saved}'
+    try:
+        lines = [line.split('\t') for line in linux_apps('--types').stdout.splitlines()]
+        capabilities = 'Software\\win4wine\\LinuxApps\\{}\\Capabilities'
+        types = [line for line in lines if line[1].startswith(capabilities.format('w4w-file'))]
+        assert ['set', capabilities.format('w4w-file') + '\\FileAssociations', '.w4w',
+                'Linux.w4w-file.text.x-w4w'] in types, types
+        assert not any(line[2] == '.exe' for line in lines if line[0] == 'set'), lines
+        assert ['set', capabilities.format('w4w-url') + '\\URLAssociations', 'w4w',
+                'Linux.w4w-url.x-scheme-handler.w4w'] in lines, lines
+        assert ['set', 'Software\\RegisteredApplications', 'File (Linux)', capabilities.format('w4w-file')] in lines, lines
+        assert not any('w4w-none' in field for line in lines for field in line), lines
+
+        def with_target(program, *target):
+            ran.unlink(missing_ok=True)
+            assert linux_apps('--with', str(reply), program, *target, check=False).returncode == 0, reply.read_text()
+            wait_for(ran.exists, 'the program', 10)
+            return ran.read_text().splitlines()
+        assert with_target('w4w-file.exe', '/tmp/a b.w4w') == ['a', '/tmp/a b.w4w', 'b']
+        assert with_target('W4W-File.exe') == ['a', 'b']
+        assert with_target('w4w-url.exe', '/tmp/a b.w4w') == ['file:///tmp/a%20b.w4w']
+        assert with_target('w4w-url.exe', 'w4w:x?y') == ['w4w:x?y']
+        assert with_target('w4w-none.exe', '/tmp/a') == ['/tmp/a']
+        assert linux_apps('--with', str(reply), 'w4w-no-such.exe', check=False).returncode != 0
+    finally:
+        os.environ['XDG_DATA_DIRS'] = saved
+    print('linux-apps: file types, protocols and starting with a file OK')
+
+
 def check_offline(base):
     marker = base / 'marker'
     home, system = fixture(base, marker)
@@ -242,6 +287,7 @@ def check_offline(base):
     assert data[offset + 40:offset + 44] == bytes((30, 40, 200, 255)), data[offset + 40:offset + 44]
     assert linux_apps('--icon', 'w4w-no-such-icon', str(base / 'none.ico'), check=False).returncode == 1
     print('linux-apps: entries, names, folders, commands and icons OK')
+    check_types(base, system)
     return system, marker
 
 
@@ -309,11 +355,11 @@ def check_wine(base, wine, system, marker):
         mine = programs / 'アクセサリ' / 'mine.txt'
         os.environ.update(WINEPREFIX=str(prefix), WINEDEBUG='-all', DISPLAY=env['DISPLAY'])
         before = set(programs.rglob('*'))
-        # The seven entries that are shown, and win4wine's own settings window
-        assert sync(prefix, wine) == (8, 0)
+        # The seven entries that are shown
+        first = sync(prefix, wine)
+        assert first == (7, 0), first
         links = sorted(str(p.relative_to(programs)) for p in programs.rglob('*.lnk'))
-        assert len(links) == 8 and 'アクセサリ/エディター (Linux).lnk' in links, links
-        assert '設定/win4wine の設定.lnk' in links, links
+        assert len(links) == 7 and 'アクセサリ/エディター (Linux).lnk' in links, links
         assert (prefix / STATE / 'icons/editor.desktop.ico').is_file()
         # The applications of Linux windows for the proxy (Windows 7's jump lists and pinning)
         rows = {line.split('\t')[0]: line.split('\t')[1:] for line in
@@ -325,6 +371,11 @@ def check_wine(base, wine, system, marker):
         assert rows['browser'] == ['Browser', f'{launch} true --name=Browser', ''], rows
         assert 'hidden' not in rows and 'missing' not in rows, rows
         assert sync(prefix, wine) == (0, 0)
+        # Each launcher has its application's name.
+        launcher = (prefix / STATE / 'apps/editor.exe').read_bytes()
+        assert 'エディター (Linux)'.encode('utf-16le') in launcher
+        assert (prefix / STATE / 'apps/browser.exe').read_bytes() != launcher
+        assert not (prefix / STATE / 'types.tsv').exists() # only for Windows Vista and later
         # A shortcut opened through the Windows shell runs its Linux command.
         subprocess.run([str(wine), 'start', 'C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\'
                         'アクセサリ\\Launch (Linux).lnk'], env=env, check=True, timeout=60)
@@ -343,12 +394,12 @@ def check_wine(base, wine, system, marker):
                  'removed entries and their folders')
         assert mine.is_file() and not (programs / 'アクセサリ' / 'エディター (Linux).lnk').exists()
         assert sorted(json.loads((prefix / STATE / 'state.json').read_text())['links']) == \
-            ['browser.desktop', 'plain.desktop', 'top.desktop', 'twin.desktop', 'win4wine-settings']
+            ['browser.desktop', 'plain.desktop', 'top.desktop', 'twin.desktop']
         print('linux-apps: linux-apps-watch follows added and removed entries')
         watcher.terminate()
         watcher.wait(timeout=10)
         watcher = None
-        assert sync(prefix, wine, '--remove') == (0, 5)
+        assert sync(prefix, wine, '--remove') == (0, 4)
         left = sorted(str(p.relative_to(programs)) for p in set(programs.rglob('*')) - before)
         assert left == ['アクセサリ', 'アクセサリ/mine.txt'], left
         print('linux-apps: --remove leaves only what it did not make')

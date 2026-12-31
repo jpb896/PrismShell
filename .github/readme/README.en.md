@@ -125,6 +125,7 @@ Every shell works with Japanese and English media (Windows Vista, Windows 8, Win
 
 **Working with Linux**
 - Linux applications get Windows' window design and work from the taskbar, Alt+Tab and the Start menu
+- With Windows Vista and later, Linux applications can be chosen in "Open With" and Default Programs
 - Qt and GTK (2 and 3) applications draw their buttons, menus, lists and so on with the shell's theme ([docs/qt.md](../../docs/qt.md), [docs/gtk.md](../../docs/gtk.md))
 - Tray icons show in the notification area, with network, volume and battery icons
 - Control Panel configures Linux: date and time, display, sound, mouse, keyboard, power, network, user accounts and more
@@ -207,7 +208,7 @@ Choose the session ("Windows 2000 Shell (Wine, X11)" and so on) at the login scr
 ```text
 LightDM ─ logon screen (greeter/)
    └─ the shell's session (session/supervisor.c)
-        ├─ Wine 11.0 + 656 patches (wine/patches/)
+        ├─ Wine 11.0 + 659 patches (wine/patches/)
         │    └─ explorer.exe, shell32.dll, … (extracted from the ISO; ReactOS's in the ReactOS shell)
         ├─ bridge-wm: an X11 WM + Win32 proxy windows (bridge-wm/)
         │    (Wayland session: a patched labwc instead of the WM, wayland/)

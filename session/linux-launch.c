@@ -32,6 +32,13 @@
  * --open). It shows the command and asks first when the file is neither
  * executable nor an installed application's: one from the web can run anything.
  *
+ * A copy of it in the folder "apps" beside it is one application's: its name
+ * is the application's desktop file ID, which its shortcut starts with a
+ * command line as above. Without one, or with the names of files or an address
+ * (Explorer's "Open With", a file type's command, files dropped on it), it
+ * starts that application, with them, through open-with beside this program
+ * (session/linux-apps.c --with).
+ *
  * linux-launch.exe --run NAME [ARGUMENTS...] starts the Linux command NAME, typed
  * into the Run dialog (xp-explorer/helpers/linuxrun.c), through run-command
  * beside this program (session/linux-apps.c --run), in a terminal if it needs
@@ -474,6 +481,16 @@ static int mount_iso(WCHAR *path)
     return not_mounted(message);
 }
 
+/* The name of this program in the folder "apps", or NULL for linux-launch.exe itself. */
+static const WCHAR *application(void)
+{
+    static WCHAR path[MAX_PATH];
+    DWORD length = GetModuleFileNameW(NULL, path, MAX_PATH);
+    WCHAR *name = length && length < MAX_PATH ? wcsrchr(path, '\\') : NULL;
+    if (!name || name - path < 5 || _wcsnicmp(name - 5, L"\\apps", 5)) return NULL;
+    return name + 1;
+}
+
 /* Run HELPER beside this program for the Unix file IMAGE (NULL: none), with OPTION
  * or the arguments REST, which are quoted already; its answer in RESULT. */
 static BOOL ask_helper(const WCHAR *helper_name, const char *image, const char *option, const WCHAR *rest,
@@ -487,6 +504,7 @@ static BOOL ask_helper(const WCHAR *helper_name, const char *image, const char *
 
     if (length && length < MAX_PATH - 24 && wcsrchr(script, '\\'))
     {
+        if (application()) *wcsrchr(script, '\\') = 0;
         wcscpy(wcsrchr(script, '\\') + 1, helper_name);
         helper = unix_name(script);
     }
@@ -501,6 +519,19 @@ static BOOL ask_helper(const WCHAR *helper_name, const char *image, const char *
     }
     if (reply) DeleteFileW(answer);
     return done;
+}
+
+/* What came of starting NAME: nothing to say if it has started. */
+static int started(const char *result, const WCHAR *name)
+{
+    static WCHAR text[6000], message[7000];
+    if (!strncmp(result, "ok\n", 3)) return 0;
+    if (strncmp(result, "error\n", 6) || !MultiByteToWideChar(CP_UTF8, 0, result + 6, -1, text, 4000))
+        wcscpy(text, T("There was no answer.", "応答がありませんでした。"));
+    _snwprintf(message, 7000, T("%.400ls could not be started:\n\n%ls", "%.400ls を起動できませんでした:\n\n%ls"), name, text);
+    message[6999] = 0;
+    MessageBoxW(NULL, message, T("Linux Application", "Linux アプリケーション"), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    return 1;
 }
 
 static int desktop_entry(WCHAR *path)
@@ -537,14 +568,45 @@ static int desktop_entry(WCHAR *path)
         answered = ask_helper(L"desktop-entry", image, "trusted", NULL, result, sizeof(result));
     }
     if (image) HeapFree(GetProcessHeap(), 0, image);
-    if (answered && !strncmp(result, "ok\n", 3)) return 0;
-    rest = answered && !strncmp(result, "error\n", 6) ? result + 6 : NULL;
-    if (!rest || !MultiByteToWideChar(CP_UTF8, 0, rest, -1, text, 4000))
-        wcscpy(text, T("There was no answer.", "応答がありませんでした。"));
-    _snwprintf(message, 7000, T("%.400ls could not be started:\n\n%ls", "%.400ls を起動できませんでした:\n\n%ls"), name, text);
-    message[6999] = 0;
-    MessageBoxW(NULL, message, T("Linux Application", "Linux アプリケーション"), MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
-    return 1;
+    return started(answered ? result : "", name);
+}
+
+/* Whether TEXT is the name of a file or an address, not a program's or an option. */
+static BOOL is_target(const WCHAR *text)
+{
+    size_t scheme = 0;
+    if ((text[0] == '\\' && text[1] == '\\') || (iswalpha(text[0]) && text[1] == ':')) return TRUE;
+    while (text[scheme] < 128 && (iswalnum(text[scheme]) || (scheme && wcschr(L"+-.", text[scheme]) && text[scheme]))) scheme++;
+    return scheme > 1 && iswalpha(text[0]) && text[scheme] == ':';
+}
+
+/* Start the application of this program, with the file or address TARGET, if there is one. */
+static int open_with(const WCHAR *program, const WCHAR *target)
+{
+    static char result[8192], address[16384];
+    static WCHAR full[4096], line[9000];
+    char *file = NULL, *image = NULL, name[2 * MAX_PATH];
+    DWORD size;
+    BOOL answered;
+
+    if (target && target[1] != ':' && target[1] != '\\')
+    {
+        if (WideCharToMultiByte(CP_UNIXCP, 0, target, -1, address, sizeof(address), NULL, NULL)) image = address;
+    }
+    else if (target)
+    {
+        size = GetFullPathNameW(target, ARRAYSIZE(full), full, NULL);
+        if (size && size < ARRAYSIZE(full) && GetFileAttributesW(full) != INVALID_FILE_ATTRIBUTES) image = file = unix_name(full);
+    }
+    if (target && !image)
+        return started(japanese() ? "error\nLinux のファイル システムにありません。" : "error\nIt is not on the Linux file system.", target);
+    *line = 0;
+    answered = WideCharToMultiByte(CP_UNIXCP, 0, program, -1, name, sizeof(name), NULL, NULL) &&
+               append_argument(line, ARRAYSIZE(line), name) &&
+               (!image || append_argument(line, ARRAYSIZE(line), image)) &&
+               ask_helper(L"open-with", NULL, NULL, line, result, sizeof(result));
+    if (file) HeapFree(GetProcessHeap(), 0, file);
+    return started(answered ? result : "", target ? target : program);
 }
 
 static int run_command(const WCHAR *command)
@@ -584,6 +646,18 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, WCHAR *unused, int s
         return desktop_entry(rest + wcslen(desktop_option));
     if (!wcsncmp(rest, run_option, wcslen(run_option)))
         return run_command(rest + wcslen(run_option));
+    if (application())
+    {
+        WCHAR **args;
+        int count, i;
+        if (!*rest) return open_with(application(), NULL);
+        args = CommandLineToArgvW(GetCommandLineW(), &count);
+        if (args && count > 1 && is_target(args[1]))
+        {
+            for (result = 0, i = 1; i < count; i++) result |= open_with(application(), args[i]);
+            return result;
+        }
+    }
     if (!*rest || !(line = malloc(length * sizeof(WCHAR)))) return 2;
     wcscpy(line, prefix);
     wcscat(line, rest);

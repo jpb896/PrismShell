@@ -281,12 +281,12 @@ compile "$root/.local/bridge/win2k-defaults.exe" "$root/prefix/win2k-defaults.c"
 # Its manifest asks for common controls 6: themed buttons in its message boxes.
 i686-w64-mingw32-windres -I "$root/session" "$root/session/linux-launch.rc" -O coff -o "$root/.local/bridge/linux-launch.res"
 compile "$root/.local/bridge/linux-launch.exe" "$root/session/linux-launch.c" "$root/.local/bridge/linux-launch.res" \
-    -mwindows -luser32 -lshell32
+    -mwindows -s -luser32 -lshell32
 rm -f "$root/.local/bridge/linux-launch.res"
 # Its helper for "Mount" on disc images (--mount-iso) is iso-mount above.
 # The icon of .iso files (w4w extras).
 install -m 644 "$root/resources/iso-disc.ico" "$root/.local/bridge/iso-disc.ico"
-compile "$root/.local/bridge/linux-links.exe" "$root/session/linux-links.c" -lole32 -lshell32 -luuid
+compile "$root/.local/bridge/linux-links.exe" "$root/session/linux-links.c" -lole32 -lshell32 -ladvapi32 -luuid
 # Windows 7's default taskbar pin (w4w win7, once from RunOnce).
 compile "$root/.local/bridge/taskbar-pin.exe" "$root/session/taskbar-pin.c" -lole32 -lshell32
 # XP's logon and log off sounds (session/supervisor.c).

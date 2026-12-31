@@ -15,11 +15,18 @@
  * through .local/bridge/linux-apps-watch (session/linux-apps-watch.c), which
  * runs it again after every change to the application directories.
  *
+ * Each launcher is a copy of linux-launch.exe with the application's name and icon
+ * in it, which Explorer's lists of programs show. In the prefixes of Windows Vista
+ * and later the applications are registered with the file types and protocols of
+ * their MimeType keys, as Windows programs are (Default Programs, "Open With"); a
+ * file type that nothing in the prefix opens gets the Linux desktop's default
+ * application. What was registered is kept in types.tsv, beside state.json.
+ *
  * relaunch.tsv, beside state.json, gives the proxy (bridge-wm/proxy.c) the
  * application a Linux window belongs to (Windows 7's jump lists and pinning).
  *
  * For tests: linux-apps --wanted prints the shortcuts it would make (JSON),
- * --command NAME how --run would start NAME, --icon NAME FILE writes an icon, --split-exec TEXT prints Exec's arguments.
+ * --types the file types it would register, --command NAME how --run would start NAME, --icon NAME FILE writes an icon, --split-exec TEXT prints Exec's arguments.
  *
  * bridge-wm/build.sh builds it into .local/bridge/linux-apps. */
 #define _GNU_SOURCE
@@ -327,10 +334,10 @@ static char **split_exec(const char *value)
     return (char **)g_ptr_array_free(args, FALSE);
 }
 
-/* The argument list of an entry started without files or URLs, or NULL for
+/* The argument list of an entry started with the file or URL TARGET, or without one (NULL); NULL for
  * one that cannot be started (an Exec that is not well formed, a program that
  * is not there). */
-static char **command(GHashTable *entry, const char *path)
+static char **command_with(GHashTable *entry, const char *path, const char *target)
 {
     char *exec = unescape(get(entry, "Exec"));
     /* One desktop file with an unterminated quote must not end the menu for
@@ -345,6 +352,12 @@ static char **command(GHashTable *entry, const char *path)
         bool drop = false;
         for (size_t i = 0; i < G_N_ELEMENTS(dropped); i++)
             drop |= !strcmp(*w, dropped[i]);
+        if (target && (!g_ascii_strcasecmp(*w, "%f") || !g_ascii_strcasecmp(*w, "%u"))) {
+            char *uri = g_ascii_tolower((*w)[1]) == 'u' && target[0] == '/' ? g_filename_to_uri(target, NULL, NULL) : NULL;
+            strv_append(&args, uri ? uri : target);
+            g_free(uri);
+            target = NULL;
+        }
         if (drop)
             continue;
         if (!strcmp(*w, "%i")) {
@@ -375,6 +388,8 @@ static char **command(GHashTable *entry, const char *path)
         g_string_free(out, TRUE);
     }
     g_strfreev(words);
+    if (target && args[0]) /* its Exec has no place for it */
+        strv_append(&args, target);
     char *program = args[0] ? find_program(args[0]) : NULL;
     if (!program) {
         g_strfreev(args);
@@ -390,6 +405,11 @@ static char **command(GHashTable *entry, const char *path)
         args = terminal;
     }
     return args;
+}
+
+static char **command(GHashTable *entry, const char *path)
+{
+    return command_with(entry, path, NULL);
 }
 
 static bool WIN7;
@@ -1239,6 +1259,16 @@ static void save(const Menu *m, GHashTable *done, GHashTable *folders)
     g_string_free(out, TRUE);
 }
 
+/* The name in ITEM's shortcut, which no other has: "NAME (Linux)". */
+static char *item_name(const Item *item)
+{
+    const char *slash = strrchr(item->link, '\\');
+    char *name = g_strdup(slash ? slash + 1 : item->link);
+    if (g_str_has_suffix(name, ".lnk"))
+        name[strlen(name) - 4] = 0;
+    return name;
+}
+
 typedef struct {
     char *keys[4];
     char *row;
@@ -1337,6 +1367,287 @@ static void save_relaunch(const Menu *m, GHashTable *links)
     g_hash_table_destroy(found);
 }
 
+/* File types ----------------------------------------------------------------------
+ * From the Shared MIME-info Database: which extensions a MIME type has. */
+
+typedef struct {
+    GHashTable *aliases;    /* MIME type -> its name now */
+    GHashTable *extensions; /* MIME type -> GPtrArray of ".ext" */
+    GHashTable *types;      /* ".ext" -> its MIME type, the one of the most weight */
+} MimeTypes;
+
+/* What Windows itself runs, or needs as it is. */
+static const char *const NOT_REGISTERED[] = {
+    ".exe", ".com", ".bat", ".cmd", ".scr", ".pif", ".lnk", ".url", ".msi", ".msp", ".dll", ".cpl", ".ocx", ".sys", ".drv",
+    ".reg", ".inf", ".msc", ".vbs", ".js", ".wsf", ".hta", ".ps1", ".desktop", ".library-ms", ".search-ms", ".theme",
+    ".themepack", ".msstyles", ".gadget", ".ani", ".cur", ".tmp", ".bak", NULL,
+};
+
+static char **mime_lines(const char *directory, const char *name)
+{
+    char *path = g_build_filename(directory, "mime", name, NULL), *text = NULL;
+    g_file_get_contents(path, &text, NULL, NULL);
+    char **lines = g_strsplit(text ? text : "", "\n", -1);
+    g_free(text);
+    g_free(path);
+    return lines;
+}
+
+static void free_array(gpointer array)
+{
+    g_ptr_array_free(array, TRUE);
+}
+
+static MimeTypes *mime_types(void)
+{
+    MimeTypes *m = g_new0(MimeTypes, 1);
+    m->aliases = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    m->extensions = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, free_array);
+    m->types = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+    GHashTable *weights = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    GPtrArray *dirs = data_dirs();
+    for (guint i = 0; i < dirs->len; i++) {
+        char **lines = mime_lines(dirs->pdata[i], "aliases");
+        for (char **l = lines; *l; l++) {
+            char **parts = g_strsplit(*l, " ", 2);
+            if (g_strv_length(parts) == 2 && !g_hash_table_contains(m->aliases, parts[0]))
+                g_hash_table_insert(m->aliases, g_strdup(parts[0]), g_strdup(parts[1]));
+            g_strfreev(parts);
+        }
+        g_strfreev(lines);
+        lines = mime_lines(dirs->pdata[i], "globs2");
+        for (char **l = lines; *l; l++) {
+            /* WEIGHT:TYPE:*.EXT[:FLAGS]. Windows takes what follows the last dot: no "*.tar.gz". */
+            char **parts = g_strsplit(*l, ":", 4);
+            const char *pattern = **l != '#' && g_strv_length(parts) >= 3 ? parts[2] : "";
+            if (g_str_has_prefix(pattern, "*.") && pattern[2] && !strpbrk(pattern + 2, ".*?[ \\/\"") && strlen(pattern) < 40) {
+                char *extension = g_utf8_strdown(pattern + 1, -1);
+                int weight = atoi(parts[0]);
+                GPtrArray *list = g_hash_table_lookup(m->extensions, parts[1]);
+                if (!g_strv_contains(NOT_REGISTERED, extension)) {
+                    if (!list) {
+                        list = g_ptr_array_new_with_free_func(g_free);
+                        g_hash_table_insert(m->extensions, g_strdup(parts[1]), list);
+                    }
+                    if (!g_ptr_array_find_with_equal_func(list, extension, g_str_equal, NULL))
+                        g_ptr_array_add(list, g_strdup(extension));
+                    if (!g_hash_table_contains(m->types, extension) ||
+                        weight > GPOINTER_TO_INT(g_hash_table_lookup(weights, extension))) {
+                        g_hash_table_insert(m->types, g_strdup(extension), g_strdup(parts[1]));
+                        g_hash_table_insert(weights, g_strdup(extension), GINT_TO_POINTER(weight));
+                    }
+                }
+                g_free(extension);
+            }
+            g_strfreev(parts);
+        }
+        g_strfreev(lines);
+    }
+    g_ptr_array_free(dirs, TRUE);
+    g_hash_table_destroy(weights);
+    return m;
+}
+
+static void mime_types_free(MimeTypes *m)
+{
+    g_hash_table_destroy(m->aliases);
+    g_hash_table_destroy(m->extensions);
+    g_hash_table_destroy(m->types);
+    g_free(m);
+}
+
+/* TEXT as one field of a line for linux-links.exe. */
+static char *field(const char *text)
+{
+    char *copy = g_strdup(text ? text : "");
+    for (char *p = copy; *p; p++)
+        if ((unsigned char)*p < 32)
+            *p = ' ';
+    return g_strstrip(copy);
+}
+
+static void add_value(GHashTable *lines, const char *data, const char *name, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    char *key = g_strdup_vprintf(format, args), *text = field(data);
+    va_end(args);
+    g_hash_table_add(lines, g_strdup_printf("set\t%s\t%s\t%s", key, name, text));
+    g_free(text);
+    g_free(key);
+}
+
+/* The class (ProgID) in which ITEM opens files, or addresses, of TYPE; made if LINES has not got it yet. */
+static char *type_class(GHashTable *lines, const Item *item, const char *type, const char *description)
+{
+    char *stem = g_strndup(item->launcher, strlen(item->launcher) - 4), *kind = replace_chars(type, "/ \\", '.');
+    char *class = g_strdup_printf("Linux.%s.%s", stem, kind);
+    char *command_line = g_strdup_printf("\"%s\\apps\\%s\" \"%%1\"", WINDOWS_STATE, item->launcher);
+    add_value(lines, description, "", "Software\\Classes\\%s", class);
+    add_value(lines, command_line, "", "Software\\Classes\\%s\\shell\\open\\command", class);
+    g_free(command_line);
+    g_free(stem);
+    g_free(kind);
+    return class;
+}
+
+/* The registry values for the applications LINKS (file ID -> Item), a set of lines: "set", key, name and data,
+ * "default", extension and class, or "protocol", name and command. */
+static GHashTable *types_of(GHashTable *links)
+{
+    GHashTable *lines = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL), *found = entries();
+    GHashTable *protocols = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+    MimeTypes *mime = mime_types();
+    GPtrArray *ids = sorted_keys(links);
+    for (guint i = 0; i < ids->len; i++) {
+        const Item *item = g_hash_table_lookup(links, ids->pdata[i]);
+        const Found *f = g_hash_table_lookup(found, ids->pdata[i]);
+        if (!f)
+            continue;
+        char **types = strings(f->entry, "MimeType"), *name = item_name(item);
+        char *capabilities = g_strdup_printf("Software\\win4wine\\LinuxApps\\%.*s\\Capabilities",
+                                             (int)strlen(item->launcher) - 4, item->launcher);
+        bool any = false;
+        for (char **t = types; *t; t++) {
+            const char *alias = g_hash_table_lookup(mime->aliases, *t), *type = alias ? alias : *t;
+            if (g_str_has_prefix(type, "x-scheme-handler/") && type[17] && !strpbrk(type + 17, "\\/ \t")) {
+                char *description = g_strdup_printf("URL:%s", type + 17), *class = type_class(lines, item, type, description);
+                add_value(lines, "", "URL Protocol", "Software\\Classes\\%s", class);
+                add_value(lines, class, type + 17, "%s\\URLAssociations", capabilities);
+                g_hash_table_add(protocols, g_strdup(type + 17));
+                g_free(description);
+                g_free(class);
+                any = true;
+                continue;
+            }
+            GPtrArray *extensions = g_hash_table_lookup(mime->extensions, type);
+            if (!extensions)
+                continue;
+            char *description = g_content_type_get_description(type), *class = type_class(lines, item, type, description);
+            for (guint k = 0; k < extensions->len; k++) {
+                const char *extension = extensions->pdata[k];
+                add_value(lines, class, extension, "%s\\FileAssociations", capabilities);
+                add_value(lines, "", class, "Software\\Classes\\%s\\OpenWithProgids", extension);
+                add_value(lines, "", extension, "Software\\Classes\\Applications\\%s\\SupportedTypes", item->launcher);
+            }
+            g_free(description);
+            g_free(class);
+            any = true;
+        }
+        if (any) {
+            char *command_line = g_strdup_printf("\"%s\\apps\\%s\" \"%%1\"", WINDOWS_STATE, item->launcher);
+            add_value(lines, name, "ApplicationName", "%s", capabilities);
+            add_value(lines, *item->description ? item->description : name, "ApplicationDescription", "%s", capabilities);
+            add_value(lines, capabilities, name, "Software\\RegisteredApplications");
+            add_value(lines, command_line, "", "Software\\Classes\\Applications\\%s\\shell\\open\\command", item->launcher);
+            g_free(command_line);
+        }
+        g_free(capabilities);
+        g_free(name);
+        g_strfreev(types);
+    }
+    /* The Linux desktop's choice, where the prefix has none. */
+    GPtrArray *schemes = sorted_keys(protocols);
+    for (guint i = 0; i < schemes->len; i++) {
+        GAppInfo *app = g_app_info_get_default_for_uri_scheme(schemes->pdata[i]);
+        const char *id = app ? g_app_info_get_id(app) : NULL;
+        const Item *item = id ? g_hash_table_lookup(links, id) : NULL;
+        if (item)
+            g_hash_table_add(lines, g_strdup_printf("protocol\t%s\t\"%s\\apps\\%s\" \"%%1\"", (char *)schemes->pdata[i],
+                                                    WINDOWS_STATE, item->launcher));
+        if (app)
+            g_object_unref(app);
+    }
+    g_ptr_array_free(schemes, TRUE);
+    g_hash_table_destroy(protocols);
+    GPtrArray *extensions = sorted_keys(mime->types);
+    for (guint i = 0; i < extensions->len && ids->len; i++) {
+        const char *extension = extensions->pdata[i], *type = g_hash_table_lookup(mime->types, extension);
+        GAppInfo *app = g_app_info_get_default_for_type(type, FALSE);
+        const char *id = app ? g_app_info_get_id(app) : NULL;
+        const Item *item = id ? g_hash_table_lookup(links, id) : NULL;
+        if (item) {
+            char *description = g_content_type_get_description(type), *class = type_class(lines, item, type, description);
+            g_hash_table_add(lines, g_strdup_printf("default\t%s\t%s", extension, class));
+            g_free(description);
+            g_free(class);
+        }
+        if (app)
+            g_object_unref(app);
+    }
+    g_ptr_array_free(extensions, TRUE);
+    g_ptr_array_free(ids, TRUE);
+    mime_types_free(mime);
+    g_hash_table_destroy(found);
+    return lines;
+}
+
+static GHashTable *write_links(const Menu *m, const char *lines);
+
+/* Bring the registered file types up to date with the applications LINKS: only what has changed since types.tsv.
+ * What goes first, as another class may take its place. CHANGED: there are new launchers, which Explorer has to read. */
+static void save_types(const Menu *m, GHashTable *links, bool changed)
+{
+    if (!WIN7)
+        return;
+    char *file = g_build_filename(m->state_dir, "types.tsv", NULL), *old_text = read_text(file);
+    char **old_lines = g_strsplit(old_text ? old_text : "", "\n", -1);
+    GHashTable *old = g_hash_table_new(g_str_hash, g_str_equal), *new = types_of(links);
+    GString *todo = g_string_new(NULL), *text = g_string_new(NULL);
+    for (char **l = old_lines; *l; l++) {
+        if (!**l)
+            continue;
+        g_hash_table_add(old, *l);
+        if (g_hash_table_contains(new, *l))
+            continue;
+        if (g_str_has_prefix(*l, "set\t"))
+            g_string_append_printf(todo, "!clear%s\n", *l + 3);
+        else
+            g_string_append_printf(todo, "!un%s\n", *l);
+    }
+    GPtrArray *lines = sorted_keys(new);
+    /* "default" and "protocol" look at what is there: after all the others. */
+    for (int defaults = 0; defaults < 2; defaults++)
+        for (guint i = 0; i < lines->len; i++) {
+            const char *line = lines->pdata[i];
+            if (g_str_has_prefix(line, "set\t") == defaults)
+                continue;
+            g_string_append_printf(text, "%s\n", line);
+            if (!g_hash_table_contains(old, line))
+                g_string_append_printf(todo, "!%s\n", line);
+        }
+    if (todo->len || changed)
+        g_string_append(todo, "!changed\n");
+    if (todo->len) {
+        GHashTable *failed = write_links(m, todo->str);
+        if (!g_hash_table_size(failed)) {
+            char *temporary = g_build_filename(m->state_dir, "types.tmp", NULL);
+            write_atomic(file, text->str, temporary);
+            g_free(temporary);
+        }
+        g_hash_table_destroy(failed);
+    }
+    g_ptr_array_free(lines, TRUE);
+    g_string_free(todo, TRUE);
+    g_string_free(text, TRUE);
+    g_hash_table_destroy(old);
+    g_hash_table_destroy(new);
+    g_strfreev(old_lines);
+    g_free(old_text);
+    g_free(file);
+}
+
+static void print_types(void)
+{
+    GHashTable *links = wanted(), *types = types_of(links);
+    GPtrArray *lines = sorted_keys(types);
+    for (guint i = 0; i < lines->len; i++)
+        puts(lines->pdata[i]);
+    g_ptr_array_free(lines, TRUE);
+    g_hash_table_destroy(types);
+    g_hash_table_destroy(links);
+}
+
 static bool same_contents(const char *a, const char *b)
 {
     char *x, *y;
@@ -1348,12 +1659,6 @@ static bool same_contents(const char *a, const char *b)
         g_free(y);
     }
     return same;
-}
-
-static bool same_file(const char *a, const char *b)
-{
-    struct stat x, y;
-    return stat(a, &x) == 0 && stat(b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
 
 static bool copy_file(const char *source, const char *target)
@@ -1379,34 +1684,35 @@ static void install_launcher(const Menu *m, GHashTable *launchers)
             fprintf(stderr, "linux-apps: %s: %s\n", source, strerror(errno));
         g_free(temporary);
     }
-    /* One name per application: hard links to the launcher (copies elsewhere). */
+    /* One per application, which linux-links.exe makes; here only those go that are no longer wanted. */
     char *apps = g_build_filename(m->state_dir, "apps", NULL);
     mkdir(apps, 0777);
     DIR *d = opendir(apps);
     struct dirent *e;
     while (d && (e = readdir(d))) {
-        if (!g_str_has_suffix(e->d_name, ".exe"))
+        if (e->d_name[0] == '.' || g_hash_table_contains(launchers, e->d_name))
             continue;
         char *path = g_build_filename(apps, e->d_name, NULL);
-        if (!g_hash_table_contains(launchers, e->d_name) ||
-            (!same_file(path, target) && !same_contents(path, target)))
-            unlink(path);
+        unlink(path);
         g_free(path);
     }
     if (d)
         closedir(d);
-    GHashTableIter it;
-    gpointer name;
-    g_hash_table_iter_init(&it, launchers);
-    while (g_hash_table_iter_next(&it, &name, NULL)) {
-        char *path = g_build_filename(apps, name, NULL);
-        if (access(path, F_OK) && link(target, path))
-            copy_file(target, path);
-        g_free(path);
-    }
     g_free(apps);
     g_free(target);
     g_free(source);
+}
+
+/* What the launchers are made of: another one makes them, and their shortcuts, again. */
+static char *launcher_version(void)
+{
+    char *source = g_build_filename(checkout_root(), ".local/bridge/linux-launch.exe", NULL), *data = NULL, *sum;
+    gsize length = 0;
+    g_file_get_contents(source, &data, &length, NULL);
+    sum = g_compute_checksum_for_data(G_CHECKSUM_SHA256, (const guchar *)(data ? data : ""), length);
+    g_free(data);
+    g_free(source);
+    return sum;
 }
 
 /* DATA into the program TARGET of the state folder, unless it has it; a new
@@ -1433,7 +1739,7 @@ static void add_opener(const Menu *m)
 {
     char *self = g_file_read_link("/proc/self/exe", NULL);
     if (self) {
-        static const char *const programs[][2] = { { "desktop-entry", "--open" }, { "run-command", "--run" } };
+        static const char *const programs[][2] = { { "desktop-entry", "--open" }, { "open-with", "--with" }, { "run-command", "--run" } };
         char *quoted = g_shell_quote(self);
         for (size_t i = 0; i < G_N_ELEMENTS(programs); i++) {
             char *target = g_build_filename(m->state_dir, programs[i][0], NULL);
@@ -1580,6 +1886,7 @@ static void sync_menu(const Menu *m, bool remove, int *written, int *removed)
     GHashTable *launchers = g_hash_table_new(g_str_hash, g_str_equal);
     GHashTableIter it;
     gpointer key, value;
+    char *version = launcher_version();
     g_hash_table_iter_init(&it, new);
     while (g_hash_table_iter_next(&it, &key, &value)) {
         Item *item = value;
@@ -1590,9 +1897,13 @@ static void sync_menu(const Menu *m, bool remove, int *written, int *removed)
             g_free(json);
             json = salted;
         }
+        char *with_version = g_strdup_printf("%s launcher %s", json, version);
+        g_free(json);
+        json = with_version;
         item->hash = g_compute_checksum_for_string(G_CHECKSUM_SHA256, json, -1);
         g_free(json);
     }
+    g_free(version);
     install_launcher(m, launchers);
     g_hash_table_destroy(launchers);
     /* Remove the links that went away or moved, then the folders made for them. */
@@ -1632,7 +1943,9 @@ static void sync_menu(const Menu *m, bool remove, int *written, int *removed)
         const char *file_id = ids->pdata[i];
         Item *item = g_hash_table_lookup(new, file_id);
         char *path = link_path(m, item->link);
-        bool present = g_file_test(path, G_FILE_TEST_IS_REGULAR);
+        char *program = g_build_filename(m->state_dir, "apps", item->launcher, NULL);
+        bool present = g_file_test(path, G_FILE_TEST_IS_REGULAR) && g_file_test(program, G_FILE_TEST_IS_REGULAR);
+        g_free(program);
         g_free(path);
         if (g_hash_table_contains(old, file_id) && !g_strcmp0(g_hash_table_lookup(hashes, file_id), item->hash) &&
             present) {
@@ -1656,6 +1969,10 @@ static void sync_menu(const Menu *m, bool remove, int *written, int *removed)
         g_strfreev(parts);
         char *icon = g_strdup_printf("%s/%s.ico", icons, file_id);
         char *location = make_icon(item->icon, icon) ? windows_path_in(m->prefix, icon) : g_strdup("");
+        char *shown_name = item_name(item);
+        g_string_append_printf(lines, "!program\t%s\\apps\\%s\t%s\\linux-launch.exe\t%s\t%s\n", WINDOWS_STATE,
+                               item->launcher, WINDOWS_STATE, shown_name, location);
+        g_free(shown_name);
         g_string_append_printf(lines, "%s\\%s\t%s\\apps\\%s\t%s\t%s\t%s\t%s\n", m->windows_programs, item->link,
                                WINDOWS_STATE, item->launcher, item->arguments, item->directory, location,
                                item->description);
@@ -1672,12 +1989,16 @@ static void sync_menu(const Menu *m, bool remove, int *written, int *removed)
             continue;
         Item *item = g_hash_table_lookup(new, file_id);
         char *link = g_strdup_printf("%s\\%s", m->windows_programs, item->link);
-        if (!g_hash_table_contains(failed, "*") && !g_hash_table_contains(failed, link))
+        char *program = g_strdup_printf("%s\\apps\\%s", WINDOWS_STATE, item->launcher);
+        if (!g_hash_table_contains(failed, "*") && !g_hash_table_contains(failed, link) &&
+            !g_hash_table_contains(failed, program))
             g_hash_table_insert(done, (char *)file_id, item);
+        g_free(program);
         g_free(link);
     }
     save(m, done, folders);
     save_relaunch(m, done);
+    save_types(m, done, *written || *removed);
     g_hash_table_destroy(failed);
     g_string_free(lines, TRUE);
     g_ptr_array_free(ids, TRUE);
@@ -1807,6 +2128,33 @@ static int open_entry(const char *file, const char *reply, bool trusted)
     if (entry)
         g_hash_table_destroy(entry);
     return result;
+}
+
+/* linux-apps --with REPLY PROGRAM [TARGET]: start the application whose launcher is PROGRAM, with the file or address
+ * TARGET, for linux-launch.exe. REPLY as for --open. */
+static int open_with(const char *reply, const char *program, const char *target)
+{
+    GHashTable *found = entries();
+    GHashTableIter it;
+    gpointer key, value;
+    int result = -1;
+    g_hash_table_iter_init(&it, found);
+    while (result < 0 && g_hash_table_iter_next(&it, &key, &value)) {
+        Found *f = value;
+        char *name = launcher_name(key);
+        if (!g_ascii_strcasecmp(name, program)) {
+            char **args = command_with(f->entry, f->path, target);
+            char *directory = unescape(get(f->entry, "Path") ? get(f->entry, "Path") : "");
+            if (args)
+                result = start(*directory ? directory : g_get_home_dir(), args, reply);
+            g_free(directory);
+            g_strfreev(args);
+        }
+        g_free(name);
+    }
+    g_hash_table_destroy(found);
+    return result >= 0 ? result : answer(reply, "error", JAPANESE ? "このアプリケーションはもうありません。"
+                                                                  : "This application is no longer installed.");
 }
 
 /* A command typed into the Run dialog -------------------------------------------- */
@@ -2018,6 +2366,12 @@ int main(int argc, char **argv)
         return make_icon(argv[2], argv[3]) ? 0 : 1;
     if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--open"))
         return open_entry(argv[2], argv[3], argc == 5 && !strcmp(argv[4], "trusted"));
+    if ((argc == 4 || argc == 5) && !strcmp(argv[1], "--with"))
+        return open_with(argv[2], argv[3], argv[4]);
+    if (argc == 2 && !strcmp(argv[1], "--types")) {
+        print_types();
+        return 0;
+    }
     if (argc >= 4 && !strcmp(argv[1], "--run"))
         return run_typed(argv[2], argv + 3);
     if (argc == 3 && !strcmp(argv[1], "--command"))
