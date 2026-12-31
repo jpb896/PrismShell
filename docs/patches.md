@@ -1,6 +1,6 @@
 # Wine のパッチ
 
-`wine/patches/` には、未改変の Wine 11.0（`wine/upstream.env` の commit）に上から順に当てる 659 本のパッチがあります。
+`wine/patches/` には、未改変の Wine 11.0（`wine/upstream.env` の commit）に上から順に当てる 660 本のパッチがあります。
 当てるのは `wine/build.sh` で、実際の適用は `w4w patch-state` が行います（途中まで当たったソースにも、足りない分だけを当てます）。
 
 番号の付け直しや、以前の番号との対応表は [history/patch-history.md](history/patch-history.md) にあります。
@@ -1036,6 +1036,7 @@ Microsoft のスタート、アクション センター、「設定」、`sihos
 | 0657 | kernelbase: `HKEY_CLASSES_ROOT` で開くキーがマシンのクラスになければ、ユーザーのクラス（`HKCU\Software\Classes`）から開く。「プログラムから開く」の「参照」で選んだプログラムが一覧に加わる。Windows の完全な合成ではなく、両方にあるキーはマシンの値だけ | 常に |
 | 0658 | shell32: `ShellExecute` が、拡張子とプロトコルの `UserChoice`（「プログラムから開く」、「既定のプログラム」で選んだもの）に従う | 常に |
 | 0659 | uxtheme: テーマに文字の色がないときは黒（Vista の comctl32 のタブは、ポインターの下で文字がリンクの青になっていた） | 自前の comctl32 を持つシェルだけ |
+| 0660 | kernelbase、version: `GetFileVersionInfoByHandle`（非公開）。Windows 7 の shlwapi がプログラムの名前を読むのに使い、ないと「既定のプログラムを設定する」が落ちていた | 常に |
 
 ## 並び順の考え方
 
