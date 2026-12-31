@@ -386,6 +386,6 @@ compile "$root/.local/bridge/nusrmgr.cpl" -std=gnu11 -shared "$helpers/linuxuser
 compile "$root/.local/bridge/systray.exe" -std=gnu11 "$helpers/systray.c" -mwindows -luser32 -ladvapi32
 # Qt applications in the classic look, for each Qt whose headers are installed;
 # the session works without it.
-"$root/qt/build.sh" || printf 'The Qt style (qt/) did not build: Qt applications keep their own look\n' >&2
+"$root/qt/build.sh" || printf 'The Qt style (qt/build.sh) did not build: Qt applications keep their own look\n' >&2
 # GTK 2 and 3 applications too
-"$root/gtk/build.sh" || printf 'The GTK style (gtk/) did not build: GTK applications keep their own look\n' >&2
+"$root/gtk/build.sh" || printf 'The GTK style (gtk/build.sh) did not build: GTK applications keep their own look\n' >&2

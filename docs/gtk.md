@@ -1,7 +1,16 @@
 # GTK applications
 
-`gtk/` draws GTK 2 and GTK 3 applications as win4wine's Wine draws Windows' controls: with the classic look, or with the
+win4wine draws GTK 2 and GTK 3 applications as win4wine's Wine draws Windows' controls: with the classic look, or with the
 shell's theme. It is the GTK side of the Qt style ([qt.md](qt.md)) and follows the same settings, files and icons.
+
+The code is in repositories of its own, which `gtk/build.sh` fetches and builds in the versions that
+`scripts/dependencies.txt` names:
+
+| Repository | |
+| --- | --- |
+| [windows-theme-engine](https://github.com/VictorTheVictor/windows-theme-engine) | the look, for GTK 2, GTK 3, Qt 5 and Qt 6 |
+| [gtk3-wine-file-picker](https://github.com/VictorTheVictor/gtk3-wine-file-picker) | GTK 3 with file dialogs of an external program, and with theme engines (the change of [gtk3-theme-engine](https://github.com/VictorTheVictor/gtk3-theme-engine)) |
+| [gtk2-wine-file-picker](https://github.com/VictorTheVictor/gtk2-wine-file-picker) | GTK 2 with file dialogs of an external program |
 
 - **Themes** are read at run time from the theme file (`.msstyles`) chosen in the shell: Luna on XP, Aero from Vista to
   Windows 8.1, Windows 10's, and other files of these formats. No theme means the classic look.
@@ -22,9 +31,9 @@ Nothing of Microsoft's is in this repository or in what is built from it.
 
 ## GTK 3
 
-GTK 3 has only CSS themes since 3.14, which cannot draw what a theme file holds. `gtk/gtk3-engine.patch` adds theme
+GTK 3 has only CSS themes since 3.14, which cannot draw what a theme file holds. gtk3-wine-file-picker adds theme
 engines to it: with `GTK3_THEME_ENGINE=FILE.so`, that module supplies the theme's CSS (sizes, colors, fonts) and is
-offered each box before GTK draws it. The interface is described in the patch's `gtk/gtkthemeengine.h`; nothing in it is
+offered each box before GTK draws it. The interface is described in its `gtk/gtkthemeengine.h`; nothing in it is
 about win4wine. Without that variable, the library behaves as GTK's own.
 
 In a menu, icons and check marks share the left column, as in a Windows menu; the text starts in the same place whether an
@@ -33,18 +42,17 @@ item has one or not.
 With an engine under X11, windows keep the window manager's title bar. An application's own title bar (a header bar)
 becomes a tool bar below it.
 
-`gtk/build.sh` builds this library once, from GTK's source, into `.local/bridge/gtk3`; the system's stays as it is. Only
+`gtk/build.sh` builds this library once, into `.local/bridge/gtk3`; the system's stays as it is. Only
 win4wine's sessions use the new one, through `LD_LIBRARY_PATH`. They don't when the system has a newer GTK 3, as after an
-update; then the session's log says so, and `gtk/build.sh` builds that version.
+update; then the session's log says so, and `gtk/build.sh` builds that version, from GTK's
+source with the changes of gtk3-wine-file-picker.
 
 ## File dialogs
 
 GTK applications open and save files with the shell's own dialogs: Explorer's since Vista, the older ones before. GTK has no
-place for a plugin here, so its library is patched: `gtk/gtk3-file-dialog.patch` is in the GTK 3 library above, and
-`gtk/gtk2-file-dialog.patch` in a GTK 2 one, which `gtk/build.sh` builds from GTK 2.24.33's source into
-`.local/bridge/gtk2`. Both are the patches of gtk-qt-file-dialog, a separate project that shows Qt's dialog, unchanged. They
-start the program in `GTK_QT_FILE_DIALOG_PROGRAM`; the session sets that to `.local/bridge/file-dialog`, the one that Qt
-applications use ([qt.md](qt.md#file-dialogs)).
+place for a plugin here, so its libraries are the two file pickers' above, in `.local/bridge/gtk3` and `.local/bridge/gtk2`.
+They start the program in `GTK_QT_FILE_DIALOG_PROGRAM`; the session sets that to `.local/bridge/file-dialog`, the one that Qt
+applications use ([qt.md](qt.md#file-dialogs)). (The pickers' own program, `gtk-wine-file-dialog`, is for other desktops.)
 
 - Options that an application adds below the file list appear in a small window after the dialog.
 - GTK shows its own dialog when the application put buttons or widgets of its own into it, and when anything fails.
@@ -54,11 +62,12 @@ applications use ([qt.md](qt.md#file-dialogs)).
 
 ## Building and turning it on
 
-`bridge-wm/build.sh` (and so `scripts/setup.sh`) runs `gtk/build.sh`. It needs:
+`bridge-wm/build.sh` (and so `scripts/setup.sh`) runs `gtk/build.sh`. `scripts/setup.sh` installs what it needs
+(for GTK 2 on Arch Linux only if `gtk2` is there already: it is in the AUR). It needs git and:
 
 | System | GTK 2 applications | GTK 3 applications |
 | --- | --- | --- |
-| Arch Linux | `gtk2` (AUR); for the file dialogs `autoconf automake libtool gtk-doc` | `gtk3 meson ninja wayland-protocols` (`scripts/setup.sh` installs the last three) |
+| Arch Linux | `gtk2` (AUR); for the file dialogs `autoconf automake libtool gtk-doc` | `gtk3 meson ninja wayland-protocols` |
 | Debian, Ubuntu | `libgtk2.0-dev`; for the file dialogs `autoconf automake libtool gtk-doc-tools` | `libgtk-3-dev meson ninja-build wayland-protocols libxml2-utils gettext` |
 | Fedora | `gtk2-devel`; for the file dialogs `autoconf automake libtool gtk-doc` | `gtk3-devel meson ninja-build wayland-protocols-devel libxml2 gettext` |
 
@@ -81,31 +90,15 @@ export WIN4WINE_GTK_THEME='/path/to/luna.msstyles;Metallic'
 
 `WIN4WINE_GTK_THEME` is `FILE[;COLOR[;SIZE]]` or `classic`, as `WIN4WINE_QT_THEME` (which counts without it).
 
-## Files
+## Working on it
 
-| File | |
-| --- | --- |
-| `look.c` | the settings, fonts and icons |
-| `module.c`, `theme.c` | the resources of Windows' files; the theme files |
-| `draw.c` | each control, classic and themed |
-| `text.c` | Windows' line heights |
-| `gtk2.c`, `gtkrc` | GTK 2's engine |
-| `gtk3.c`, `gtk3-engine.patch` | GTK 3's engine, and the patch that lets GTK 3 have one |
-| `gtk2-file-dialog.patch`, `gtk3-file-dialog.patch` | the file dialogs |
+A new version of a repository goes into `scripts/dependencies.txt` by its commit. `WIN4WINE_DEPENDENCIES=DIR gtk/build.sh`
+uses the checkouts in `DIR` instead (committed changes only for the file pickers).
 
 `WIN4WINE_GTK_DEBUG=1` prints GTK 3's boxes as they are drawn, `WIN4WINE_GTK_DEBUG=css` the CSS.
 
 ## Comparing with the real controls
 
-`tests/gtk-style-gallery.c` shows the controls of `tests/qt-style-items.h`, as the Qt style's gallery and the Win32
-reference do ([qt.md](qt.md#comparing-with-the-real-controls)).
-
-```sh
-gtk/build.sh --gallery
-# With the variables above, on a 640x480 Xvfb:
-.local/gtk-build/gallery3 gallery.png       # and gallery2; menu, file, message, main, tabs or focus shows other parts
-tests/qt_style.py reference.png gallery.png --diff diff.png
-```
-
-Differences that remain: Wine's list boxes have lower rows than GTK's lists, check boxes in some themes sit one pixel
-lower, and vertical spin buttons, switches and popovers have no model in Windows.
+The test windows and how to compare them are in windows-theme-engine
+([docs/gtk.md](https://github.com/VictorTheVictor/windows-theme-engine/blob/master/docs/gtk.md#comparing-with-the-real-controls)).
+`gtk/build.sh --gallery` builds them into `.local/gtk-build`.

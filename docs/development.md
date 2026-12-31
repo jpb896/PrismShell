@@ -11,8 +11,8 @@
 | `wayland/` | Wayland のセッション: labwc と wlroots の版（`upstream.env`）、パッチ（`patches/`）、ビルド（`build.sh`）、labwc の設定（`labwc/`）、起動（`session.sh`） |
 | `session/` | セッションの起動と見張り（`supervisor.c`。画面のロックなどは `screen.c`）、常駐する C の見張り（`*.c`。`bridge-wm/build.sh` がビルド）、Linux のアプリのスタートメニュー（`linux-apps.c`）、セッションの外から使う `win4wine-wine`（`wine.c`。Wine の環境は supervisor と同じ `shells.c`）、セッションの登録 |
 | `w4w/` | Go で書いた道具の `w4w`（`w4w/build.sh` が `.local/bin/w4w` にビルド）: ISO から必要なファイルだけを取り出す（`w4w extract` など）、XP の言語の判断（`w4w media`）、prefix の作成（`w4w create`）、更新（`w4w stage`）、見た目と DPI（`w4w display`）、レジストリの設定（registry profile）、パッチの適用（`w4w patch-state`）、手で使う道具（保存された DACL の保存と復元の `w4w dacl-backup`、パスの権限の表示の `w4w show-rights`、前からある共有の権限の直しの `w4w share-rights`）。詳しくは [w4w/README.md](../w4w/README.md) |
-| `qt/` | Qt 5 と Qt 6 のスタイルと、シェルのファイルダイアログを出すプラグイン（[qt.md](qt.md)）。`qt/build.sh` がビルド（`bridge-wm/build.sh` から呼ばれる） |
-| `gtk/` | GTK 2 と GTK 3 のテーマエンジンと、GTK 3 と GTK 2 のパッチ（[gtk.md](gtk.md)）。`gtk/build.sh` がビルド（同じく） |
+| `qt/` | シェルのファイルダイアログを Qt のアプリに出すプラグイン（[qt.md](qt.md)）。`qt/build.sh` が、Qt 5 と Qt 6 のスタイル（[windows-theme-engine](https://github.com/VictorTheVictor/windows-theme-engine)）を取得して一緒にビルド（`bridge-wm/build.sh` から呼ばれる） |
+| `gtk/` | `gtk/build.sh` が、GTK 2 と GTK 3 のテーマエンジン（[windows-theme-engine](https://github.com/VictorTheVictor/windows-theme-engine)）と、ファイルダイアログを替えた GTK（[gtk3-wine-file-picker](https://github.com/VictorTheVictor/gtk3-wine-file-picker)、[gtk2-wine-file-picker](https://github.com/VictorTheVictor/gtk2-wine-file-picker)）を取得してビルド（同じく。[gtk.md](gtk.md)）。使う版は `scripts/dependencies.txt` |
 | `prefix/` | prefix の中で動かす補助プログラム（`theme-settings.c` など。`bridge-wm/build.sh` がビルド）と、XP の prefix の DLL の組み合わせの切り替え（`profile.sh`） |
 | `greeter/` | LightDM の XP のようこそ画面、ログオン・ログオフの画面、XP のカーソル |
 | `scripts/` | まとめて入れる（`setup.sh`）、開発用の chroot（`debian.sh`）、ARM64 で Box64 を通す Wine（`box64-wine.sh`） |

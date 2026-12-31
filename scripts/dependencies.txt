@@ -1,0 +1,8 @@
+# The repositories that win4wine's look and file dialogs in GTK and Qt applications are
+# built from (scripts/dependency.sh fetches them). A new version: change its commit here.
+#
+# NAME                  COMMIT                                    CHANGES  REPOSITORY
+# CHANGES: how many commits a fork of GTK has on top of GTK's own release.
+windows-theme-engine    11cac73fd9f389a65fc5d7db8350269ba7d1bc48  0        https://github.com/VictorTheVictor/windows-theme-engine
+gtk2-wine-file-picker   485e645dee8d44ac07f9c35cd2e67a60563dd522  3        https://github.com/VictorTheVictor/gtk2-wine-file-picker
+gtk3-wine-file-picker   18deca4a9155490e3c2cf83dc30ef0cdaebd6286  4        https://github.com/VictorTheVictor/gtk3-wine-file-picker

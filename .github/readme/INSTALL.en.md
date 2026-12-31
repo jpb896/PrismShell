@@ -86,6 +86,12 @@ If it fails, just run it again: finished steps are skipped. Everything it builds
 3. Builds the bridge (the WM, the tray bridge and the proxy windows). The WM (`bridge-wm/wm.c`) and the tray bridge
    (`bridge-wm/tray.c`) need gcc and the headers of libxcb, GLib and GdkPixbuf (setup.sh installs them); the setup stops
    if they do not build.
+   The look and the file dialogs of GTK and Qt applications come from repositories of their own
+   ([windows-theme-engine](https://github.com/VictorTheVictor/windows-theme-engine),
+   [gtk3-wine-file-picker](https://github.com/VictorTheVictor/gtk3-wine-file-picker) and
+   [gtk2-wine-file-picker](https://github.com/VictorTheVictor/gtk2-wine-file-picker)),
+   which are fetched in the versions that `scripts/dependencies.txt` names, and built (some minutes, the first time).
+   If that fails, the setup goes on, and those applications keep their own look.
 4. Extracts only the needed files from the ISO (`.local/assets`), and finds out the XP's language (Japanese or English).
 5. Generates the locale of that language (`ja_JP.UTF-8` or `en_US.UTF-8`).
 6. Creates the XP prefix (`.local/prefix`), with that XP's fonts and settings (see "English XP" below).

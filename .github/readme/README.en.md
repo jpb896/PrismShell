@@ -226,7 +226,7 @@ The design documents are in Japanese; [docs/README.md](../../docs/README.md) lis
 - Binaries from Windows are never modified; differences are handled in Wine and around it.
 - Behavior is studied mainly through public APIs and our own probes on real Windows. The original win4wine never
   disassembles Microsoft binaries. This fork is different: some of its changes, such as Wine patches, rest on what was
-  learned by disassembling Windows files, so they cannot go into the original. The GTK and Qt styles (`gtk/`, `qt/`) use
+  learned by disassembling Windows files, so they cannot go into the original. The GTK and Qt styles use
   no such knowledge ([windows-theme-engine](https://github.com/VictorTheVictor/windows-theme-engine)).
 - Microsoft files, extracted files and prefixes live only in `localres/` and `.local/`, which Git ignores.
 

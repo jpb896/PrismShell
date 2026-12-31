@@ -1,7 +1,7 @@
 /* file-dialog: the shell's own file dialogs for Qt and GTK applications of the session.
  *
- * Qt's platform theme (qt/platform.cpp) and the patched GTK (gtk/gtk*-file-dialog.patch) start it
- * (WIN4WINE_FILE_DIALOG, GTK_QT_FILE_DIALOG_PROGRAM). The protocol is that of gtk-qt-file-dialog's
+ * Qt's platform theme (qt/platform.cpp) and the patched GTK (gtk/build.sh) start it
+ * (WIN4WINE_FILE_DIALOG, GTK_QT_FILE_DIALOG_PROGRAM). The protocol is that of the GTK file pickers'
  * helper: lines "KEY=VALUE" on standard input with values escaped as in URIs, then "show"; answers
  * go to the same socket, or to standard output if the input is a pipe. This program changes the
  * URIs, MIME types and labels into what file-dialog.exe (bridge-wm/file-dialog.c) takes, which

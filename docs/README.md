@@ -15,7 +15,7 @@
 | [win9x.md](win9x.md) | Windows Me、98、95 のシェル（実験的）。16 ビットの部分の動かし方、できることとまだ無いもの |
 | [nt4.md](nt4.md) | Windows NT 4.0 のシェル（実験的）。CD から作るセッション、できることとまだ無いもの |
 | [qt.md](qt.md) | Qt 5 と Qt 6 のアプリの見た目（英語）。シェルのテーマで部品を描く Qt のスタイル、読む設定、制限 |
-| [gtk.md](gtk.md) | GTK 2 と GTK 3 のアプリの見た目（英語）。GTK 2 のテーマエンジン、GTK 3 のパッチとエンジン、オフにする設定、制限 |
+| [gtk.md](gtk.md) | GTK 2 と GTK 3 のアプリの見た目（英語）。別リポジトリのテーマエンジンと GTK、オフにする設定、制限 |
 | [wayland.md](wayland.md) | Wayland のセッション（試験中）。パッチを当てた labwc、モニターごとの倍率、X11 のセッションとの違い |
 | [original-features.md](original-features.md) | XP には無いオリジナル機能。窓の寄せ（`window_snap`、Vista のほかは既定でオン） |
 

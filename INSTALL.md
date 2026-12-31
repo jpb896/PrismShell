@@ -86,6 +86,12 @@ scripts/setup.sh --media /path/to/WindowsXPSP3.iso --greeter
 3. bridge（ウィンドウマネージャー、トレイの仲介、代理ウィンドウ）をビルドします。ウィンドウマネージャー（`bridge-wm/wm.c`）と
    トレイの仲介（`bridge-wm/tray.c`）には、gcc と libxcb・GLib・GdkPixbuf のヘッダーが必要です（setup.sh が入れます）。
    ビルドできないときは、ここで止まります。
+   GTK と Qt のアプリの見た目とファイルダイアログは、別のリポジトリ
+   （[windows-theme-engine](https://github.com/VictorTheVictor/windows-theme-engine)、
+   [gtk3-wine-file-picker](https://github.com/VictorTheVictor/gtk3-wine-file-picker)、
+   [gtk2-wine-file-picker](https://github.com/VictorTheVictor/gtk2-wine-file-picker)）の、
+   `scripts/dependencies.txt` に書いた版を取得してビルドします（初回は数分）。取得やビルドに失敗しても導入は続き、
+   そのアプリは自分の見た目のままになります。
 4. ISO から必要なファイルだけを取り出します（`.local/assets`）。XP の言語（日本語か英語）もここで判断します。
 5. XP の言語のロケール（`ja_JP.UTF-8` か `en_US.UTF-8`）を作ります。
 6. XP 用の Wine の prefix を作ります（`.local/prefix`）。フォントなどはその XP に合わせます（下の「英語版の XP」）。

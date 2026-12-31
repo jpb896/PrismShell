@@ -367,15 +367,10 @@ arch_packages() {
         # No display manager yet: LightDM with its usual login screen.
         packages+=(lightdm lightdm-gtk-greeter)
     fi
-    # The Qt style (qt/build.sh), where Qt 5 or 6 is installed (with its headers, on Arch)
-    if pacman -Q qt5-base >/dev/null 2>&1 || pacman -Q qt6-base >/dev/null 2>&1; then
-        packages+=(cmake)
-    fi
-    # The GTK style (gtk/build.sh), whose GTK 3 library is built here
-    if pacman -Q gtk3 >/dev/null 2>&1; then
-        packages+=(meson ninja wayland-protocols)
-    fi
-    # GTK 2's library with the shell's file dialogs
+    # The look and the file dialogs of GTK and Qt applications (gtk/build.sh, qt/build.sh),
+    # built from the repositories in scripts/dependencies.txt
+    packages+=(gtk3 meson ninja wayland-protocols gettext patch libpng qt6-base cmake)
+    # (Qt 5's headers come with it. GTK 2 is not in Arch's own repositories any more.)
     if pacman -Q gtk2 >/dev/null 2>&1; then
         packages+=(autoconf automake libtool gtk-doc)
     fi
@@ -463,6 +458,14 @@ fedora_packages() {
         packages+=(lightdm lightdm-gtk)
     fi
     fedora_install "${packages[@]}"
+    # The look and the file dialogs of GTK and Qt applications (gtk/build.sh, qt/build.sh),
+    # built from the repositories in scripts/dependencies.txt; the session works without them.
+    for package in 'gtk3-devel meson ninja-build wayland-protocols-devel libxml2 patch libpng-devel' \
+        'gtk2-devel autoconf automake libtool gtk-doc' 'cmake qt6-qtbase-devel qt6-qtbase-private-devel' \
+        'cmake qt5-qtbase-devel qt5-qtbase-private-devel'; do
+        # shellcheck disable=SC2086
+        fedora_install $package || printf 'Not all of these could be installed: %s\n' "$package" >&2
+    done
     if [[ $(arch_display_manager) != lightdm ]] && [[ $greeter == yes || -z $(arch_display_manager) ]]; then
         printf 'Making LightDM the display manager (it was %s)\n' "$(arch_display_manager || true)"
         sudo systemctl enable --force lightdm.service
@@ -550,6 +553,15 @@ else
     # minimal system (a server or cloud image) has none
     command -v pipewire-pulse >/dev/null || command -v pulseaudio >/dev/null ||
         packages+=(pipewire pipewire-pulse wireplumber)
+    # The look and the file dialogs of GTK and Qt applications (gtk/build.sh, qt/build.sh),
+    # built from the repositories in scripts/dependencies.txt. Not every release has all of
+    # these (GTK 2 and Qt 5 are on their way out); the session works without them.
+    apt-cache show libgtk-3-dev >/dev/null 2>&1 || sudo apt-get update
+    for package in libgtk-3-dev meson ninja-build wayland-protocols libxml2-utils patch libpng-dev \
+        libgtk2.0-dev autoconf automake libtool gtk-doc-tools \
+        cmake qt6-base-dev qt6-base-private-dev qtbase5-dev qtbase5-private-dev; do
+        ! apt-cache show "$package" >/dev/null 2>&1 || packages+=("$package")
+    done
     # wlroots' optional xcb-errors (Ubuntu 24.04 has no package of it)
     if [[ " ${packages[*]} " == *' libxcb-errors-dev '* ]] && ! apt-cache show libxcb-errors-dev >/dev/null 2>&1; then
         packages=("${packages[@]/libxcb-errors-dev}")

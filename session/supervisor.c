@@ -604,7 +604,7 @@ static char **gtk_environment(char **env)
 }
 
 /* The shell's own file dialogs in Qt and GTK applications (session/file-dialog.c):
- * Qt takes them from a platform theme (qt/platform.cpp), GTK from the patches of
+ * Qt takes them from a platform theme (qt/platform.cpp), GTK from the libraries of
  * gtk/build.sh. "file_dialogs": false leaves the applications their own. */
 static char **file_dialog_environment(char **env)
 {
@@ -628,6 +628,8 @@ static char **file_dialog_environment(char **env)
             g_free(theme);
             g_free(directory);
         }
+    } else {
+        env = env_set(env, "GTK_QT_FILE_DIALOG", "0"); /* The patched GTK would look for a program of its own. */
     }
     g_free(dialog);
     g_free(program);

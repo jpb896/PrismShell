@@ -1,7 +1,9 @@
 # Qt applications
 
-`qt/` is a Qt Widgets style, `win4wine`, that draws Qt 5 and Qt 6 applications as win4wine's Wine draws Windows'
-controls: with the classic look, or with the shell's theme. It is a plugin built once for each Qt.
+`win4wine` is a Qt Widgets style that draws Qt 5 and Qt 6 applications as win4wine's Wine draws Windows'
+controls: with the classic look, or with the shell's theme. It is a plugin built once for each Qt, from the
+repository [windows-theme-engine](https://github.com/VictorTheVictor/windows-theme-engine), which `qt/build.sh` fetches in the version that
+`scripts/dependencies.txt` names.
 
 - **Themes** are read at run time from the theme file (`.msstyles`) chosen in Display Properties: Luna in its three
   colors on XP, Windows 7's Aero (its controls as in Windows 7 Basic, since Wine does not draw glass), Wine's Light, and
@@ -19,7 +21,7 @@ controls: with the classic look, or with the shell's theme. It is a plugin built
 ## Building and turning it on
 
 `qt/build.sh` builds it into `.local/bridge/qt5` and `.local/bridge/qt6`; `bridge-wm/build.sh` (and so `scripts/setup.sh`)
-runs it. It needs cmake and the headers of Qt; a Qt without headers is skipped.
+runs it. It needs git, cmake and the headers of Qt, which `scripts/setup.sh` installs; a Qt without headers is skipped.
 
 The supervisor sets `QT_STYLE_OVERRIDE=win4wine` and `QT_PLUGIN_PATH` for the session, and replaces
 `QT_QPA_PLATFORMTHEME` (qt5ct, qt6ct and others would bring their own style and colors) with `win4wine`, the file dialogs
@@ -66,19 +68,6 @@ desktop's.
 
 ## Comparing with the real controls
 
-`tests/qt-style-reference.c` (Win32) and `tests/qt-style-gallery.cpp` (Qt) show the same controls at the same places
-(`tests/qt-style-items.h`).
-
-```sh
-i686-w64-mingw32-gcc -std=c11 -O2 -municode -mwindows tests/qt-style-reference.c -o reference.exe -lcomctl32 -lgdi32 -luser32
-# With a theme, comctl32 6 is needed: add the object of
-# i686-w64-mingw32-windres -I tests tests/qt-style-reference.rc reference-manifest.o
-qt/build.sh --gallery
-# On a 640x480 Xvfb, with the prefix's environment: wine reference.exe, then: import -window root reference.png
-QT_QPA_PLATFORM=offscreen QT_STYLE_OVERRIDE=win4wine QT_PLUGIN_PATH=.local/bridge/qt6 \
-    .local/qt-build/qt6/qt-style-gallery gallery.png
-tests/qt_style.py reference.png gallery.png --diff diff.png
-```
-
-Differences that remain: Wine's edit control spaces some letters differently from its other controls, the up-down control
-narrows its edit control, and check boxes and radio buttons taller than their text sit one pixel higher in Win32.
+The test windows and how to compare them are in windows-theme-engine
+([docs/qt.md](https://github.com/VictorTheVictor/windows-theme-engine/blob/master/docs/qt.md#comparing-with-the-real-controls)).
+`qt/build.sh --gallery` builds them into `.local/qt-build`.
