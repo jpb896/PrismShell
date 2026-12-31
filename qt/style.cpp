@@ -1510,7 +1510,8 @@ QRect ClassicStyle::subControlRect(ComplexControl control, const QStyleOptionCom
 
 /* ---- Icons ---- */
 
-QIcon ClassicStyle::standardIcon(StandardPixmap which, const QStyleOption *opt, const QWidget *w) const
+/* The disc's icon, or none */
+QIcon ClassicStyle::discIcon(StandardPixmap which) const
 {
     /* Windows Vista and later have them in imageres.dll (LATE), the versions before in the others. */
     static const struct { StandardPixmap which; const char *file; int id, late; } known[] = {
@@ -1538,16 +1539,22 @@ QIcon ClassicStyle::standardIcon(StandardPixmap which, const QStyleOption *opt, 
             const QString imageres = moduleFile(QStringLiteral("imageres.dll"));
             icons.insert(which, imageres.isEmpty() ? moduleIcon(moduleFile(QLatin1String(k.file)), k.id) : moduleIcon(imageres, k.late));
         }
-        if (!icons.value(which).isNull())
-            return icons.value(which);
+        return icons.value(which);
     }
-    return QProxyStyle::standardIcon(which, opt, w);
+    return QIcon();
+}
+
+QIcon ClassicStyle::standardIcon(StandardPixmap which, const QStyleOption *opt, const QWidget *w) const
+{
+    const QIcon icon = discIcon(which);
+    return icon.isNull() ? QProxyStyle::standardIcon(which, opt, w) : icon;
 }
 
 QPixmap ClassicStyle::standardPixmap(StandardPixmap which, const QStyleOption *opt, const QWidget *w) const
 {
     if (which <= SP_MessageBoxQuestion && which >= SP_MessageBoxInformation) {
-        const QPixmap pixmap = standardIcon(which, opt, w).pixmap(m.px(32), m.px(32));
+        /* (Not standardIcon: without an icon, Qt 5's asks here again.) */
+        const QPixmap pixmap = discIcon(which).pixmap(m.px(32), m.px(32));
         if (!pixmap.isNull())
             return pixmap;
     }

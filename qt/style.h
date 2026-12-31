@@ -75,5 +75,6 @@ private:
     QFileSystemWatcher *watcher = nullptr;
     QTimer changed;
     bool settingColors = false;
+    QIcon discIcon(StandardPixmap which) const;
     mutable QHash<int, QIcon> icons;
 };
