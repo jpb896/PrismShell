@@ -1439,21 +1439,32 @@ static xcb_window_t *stacking(int *count)
 
 /* Raise again, in their order, the override-redirect windows that were
  * above any of the RAISED windows in BEFORE (a stacking): the All
- * Programs menu over the Start menu that a restack had raised over it. */
+ * Programs menu over the Start menu that a restack had raised over it. What
+ * was under the Start menu, such as its own shadow, stays under it: the
+ * taskbar is raised with the menu, and the shadow, above the one and below
+ * the other, came over both. */
 static void keep_unmanaged_above(const xcb_window_t *before, int before_count, const xcb_window_t *raised,
                                  int raised_count)
 {
-    int lowest = -1;
+    int lowest = -1, menu = -1;
     for (int i = 0; i < before_count; i++)
         if (in_list(raised, raised_count, before[i]))
         {
-            lowest = i;
-            break;
+            struct client *c = find_client(before[i]);
+            if (lowest < 0) lowest = i;
+            if (c && c->kind == KIND_POPUP) menu = i;
         }
     if (lowest < 0) return;
     for (int i = lowest + 1; i < before_count; i++)
         if (in_list(unmanaged, unmanaged_count, before[i]) && !in_list(overlays, overlay_count, before[i]))
-            configure_stack(before[i], XCB_STACK_MODE_ABOVE);
+        {
+            if (i < menu)
+            {
+                uint32_t list[2] = {before[menu], XCB_STACK_MODE_BELOW};
+                xcb_configure_window(conn, before[i], XCB_CONFIG_WINDOW_SIBLING | XCB_CONFIG_WINDOW_STACK_MODE, list);
+            }
+            else configure_stack(before[i], XCB_STACK_MODE_ABOVE);
+        }
 }
 
 /* Windows 7's Start button over the taskbar and the user picture over the
@@ -1461,9 +1472,16 @@ static void keep_unmanaged_above(const xcb_window_t *before, int before_count, c
  * raising the taskbar or the menu must not cover them. Each goes right
  * above the window that owns it (WM_TRANSIENT_FOR), not above everything:
  * a full screen window that covers the taskbar covers its Start button too,
- * as on Windows. */
+ * as on Windows. The Start button is also above the open Start menu, which
+ * reaches down to the taskbar: the part of the button that sticks out of the
+ * taskbar was covered, and a click there went to the menu. */
+static int docks_covered; /* a full screen window is above the taskbar, as restack last left it */
+
 static void raise_overlays(void)
 {
+    struct client *menu = NULL;
+    for (int i = 0; i < client_count; i++)
+        if (clients[i]->kind == KIND_POPUP && !clients[i]->hidden) menu = clients[i];
     for (int i = 0; i < overlay_count; i++)
         ask_property(overlays[i], XCB_ATOM_WM_TRANSIENT_FOR, XCB_ATOM_WINDOW, 1);
     for (int i = 0; i < overlay_count; i++)
@@ -1475,6 +1493,7 @@ static void raise_overlays(void)
         free(r);
         if (c && !c->hidden)
         {
+            if (menu && c->kind == KIND_DOCK && !docks_covered) owner = menu->id;
             uint32_t list[2] = {owner, XCB_STACK_MODE_ABOVE};
             xcb_configure_window(conn, overlays[i], XCB_CONFIG_WINDOW_SIBLING | XCB_CONFIG_WINDOW_STACK_MODE, list);
         }
@@ -2630,6 +2649,7 @@ static void restack(void)
             c = c->owner ? find_client(c->owner) : NULL;
         }
     }
+    docks_covered = fullscreen != XCB_NONE;
     if (fullscreen)
     {
         configure_stack(fullscreen, XCB_STACK_MODE_ABOVE);
