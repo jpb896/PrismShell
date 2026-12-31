@@ -224,7 +224,10 @@ LightDM ─ ログオン画面 (greeter/)
 ## 守っていること
 
 - Windows 由来のバイナリには手を加えません。違いは Wine とその周辺で吸収します。
-- Microsoft のバイナリを逆アセンブルしません。挙動は公開 API と、実際の Windows の上で動かす自作のプローブで調べています。
+- 挙動は主に公開 API と、実際の Windows の上で動かす自作のプローブで調べています。本家の win4wine は Microsoft のバイナリを
+  逆アセンブルしません。このフォークは違い、変更の一部（Wine のパッチなど）は、Windows のファイルを逆アセンブルして
+  知ったことに基づいています。そのため、本家には取り込めません。GTK と Qt のスタイル（`gtk/`、`qt/`）には、
+  そうした知識を使っていません（[windows-theme-engine](https://github.com/VictorTheVictor/windows-theme-engine)）。
 - Microsoft のファイル、取り出したもの、Wine の prefix は、Git 管理外の `localres/` と `.local/` にだけ置きます。
 
 ## 貢献してくださった方
