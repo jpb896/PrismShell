@@ -577,7 +577,9 @@ static void add(Window id)
     Win *w;
     if (id == overlay || find(id) || !(w = calloc(1, sizeof(*w)))) return;
     w->id = id, w->opacity = 1;
-    if (!XGetWindowAttributes(dpy, id, &w->a)) { free(w); return; }
+    /* Gone already: it still has its place until its DestroyNotify comes, as other windows were put above it. Left out,
+     * they went under the desktop, and with them all that was put above those later. */
+    if (!XGetWindowAttributes(dpy, id, &w->a)) w->a = (XWindowAttributes){.class = InputOnly, .map_state = IsUnmapped};
     w->below = top, top = w;
     if (w->a.class != InputOutput) return;
     XRenderPictFormat *format = format_of(w->a.visual);
@@ -1098,8 +1100,11 @@ static void configure(const XConfigureEvent *e)
     Win *old_below = w->below;
     int was = visible(w);
     if (was && (moved || sized)) dirty_window(w);
-    take_out(w);
-    put_above(w, e->above);
+    /* above a window that is not known here it stays where it was */
+    if (!e->above || find(e->above)) {
+        take_out(w);
+        put_above(w, e->above);
+    }
     w->a.x = e->x, w->a.y = e->y, w->a.width = e->width, w->a.height = e->height;
     w->a.border_width = e->border_width;
     /* (an unmapped window has no new pixmap: the kept one stays) */
