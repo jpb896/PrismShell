@@ -1,7 +1,7 @@
 /* A visual style (.msstyles), read at run time: XP's and ReactOS's (format 3,
  * ini text and bitmaps) and Windows Vista's and later ones (format 4, binary
  * properties and PNG images). The parts are drawn by the rules of Wine's
- * uxtheme with win4wine's patches (0114 for format 4), as in qt/theme.cpp. */
+ * uxtheme, and of win4wine's patch 0114 for format 4, as in qt/theme.cpp. */
 #include "look.h"
 #include <png.h>
 #include <stdlib.h>
@@ -599,7 +599,7 @@ static const char *image_name(const Theme *t, const char *cls, int part, int sta
 static Box state_box(const Theme *t, const Image *image, const char *cls, int part, int state)
 {
     const int count = MAX(1, theme_number(t, cls, part, state, "imagecount", 1));
-    const int at = state >= 1 && state <= count ? state - 1 : 0;
+    const int at = CLAMP(state, 1, count) - 1; /* as in Wine's UXTHEME_LoadImage */
     if (theme_number(t, cls, part, state, "imagelayout", 1) == 0)
         return box(0, image->h / count * at, image->w, image->h / count);
     return box(image->w / count * at, 0, image->w / count, image->h);

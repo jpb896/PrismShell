@@ -452,7 +452,8 @@ QImage Theme::stateImage(const QByteArray &name, const char *cls, int part, int 
     const QImage &all = image(name);
     if (all.isNull())
         return all;
-    const int count = qMax(1, number(cls, part, state, "imagecount", 1)), at = state >= 1 && state <= count ? state - 1 : 0;
+    const int count = qMax(1, number(cls, part, state, "imagecount", 1));
+    const int at = qBound(1, state, count) - 1; /* as in Wine's UXTHEME_LoadImage */
     if (number(cls, part, state, "imagelayout", 1) == 0)
         return all.copy(0, all.height() / count * at, all.width(), all.height() / count);
     return all.copy(all.width() / count * at, 0, all.width() / count, all.height());

@@ -1,7 +1,7 @@
 /* A visual style (.msstyles): XP's and ReactOS's (format 3, ini text and
  * bitmaps) and Windows Vista's and 7's (format 4, binary properties and PNG
- * images). The parts are drawn by the rules of Wine's uxtheme with
- * win4wine's patches (0114 for format 4). */
+ * images). The parts are drawn by the rules of Wine's uxtheme, and of
+ * win4wine's patch 0114 for format 4. */
 #pragma once
 #include "module.h"
 #include <QColor>
