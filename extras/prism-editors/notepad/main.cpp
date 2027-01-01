@@ -4,21 +4,30 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <shellapi.h>
+#include <cwctype>
+#include <cstring>
 #include <string>
 #include "../common/os_era.h"
 #include "../common/file_io.h"
 
 enum CmdId {
     ID_FILE_NEW = 101, ID_FILE_OPEN, ID_FILE_SAVE, ID_FILE_SAVEAS, ID_FILE_EXIT,
-    ID_EDIT_UNDO = 201, ID_EDIT_CUT, ID_EDIT_COPY, ID_EDIT_PASTE, ID_EDIT_SELECTALL, ID_EDIT_TIMEDATE,
-    ID_FMT_WORDWRAP = 301, ID_FMT_TOGGLE_EOL,
+    ID_EDIT_UNDO = 201, ID_EDIT_CUT, ID_EDIT_COPY, ID_EDIT_PASTE,
+    ID_EDIT_FIND, ID_EDIT_FINDNEXT, ID_EDIT_REPLACE, ID_EDIT_GOTO,
+    ID_EDIT_SELECTALL, ID_EDIT_TIMEDATE,
+    ID_FMT_TOGGLE_EOL = 301,
     ID_VIEW_ZOOMIN = 401, ID_VIEW_ZOOMOUT, ID_VIEW_ZOOMRESET, ID_VIEW_STATUSBAR,
+    ID_ERA_2000 = 450, ID_ERA_XP, ID_ERA_VISTA, ID_ERA_7, ID_ERA_8, ID_ERA_10,
     ID_TOOLS_TERMINAL = 501, ID_HELP_ABOUT = 601
 };
 
 static ShellEra g_era;
-static HWND g_hwndMain, g_hwndEdit, g_hwndStatus;
+static HWND g_hwndMain, g_hwndEdit, g_hwndStatus, g_hwndFindDlg;
 static HFONT g_hFont;
+static UINT g_uFindMsg;
+static FINDREPLACEW g_fr{};
+static wchar_t g_findWhat[256] = {};
+static wchar_t g_replaceWith[256] = {};
 static std::wstring g_filePath;
 static LineEnding g_eol = LineEnding::CRLF;
 static TextEncoding g_encoding = TextEncoding::UTF8;
@@ -46,10 +55,12 @@ void UpdateStatusBar() {
     wchar_t posBuf[64];
     wsprintfW(posBuf, L"  Ln %d, Col %d", static_cast<int>(line + 1), static_cast<int>(col + 1));
 
-    if (g_era <= ShellEra::LunaXP) {
-        wchar_t infoBuf[64];
-        wsprintfW(infoBuf, L" %s | %s", g_eol == LineEnding::LF ? L"LF" : L"CRLF",
-                  g_encoding == TextEncoding::UTF16_LE ? L"UTF-16" : L"UTF-8");
+    if (g_era <= ShellEra::Win7) {
+        wchar_t infoBuf[96];
+        wsprintfW(infoBuf, L" %s | %s (%s)",
+                  g_eol == LineEnding::LF ? L"LF" : L"CRLF",
+                  g_encoding == TextEncoding::UTF16_LE ? L"UTF-16" : L"UTF-8",
+                  EraName(g_era));
         SendMessageW(g_hwndStatus, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(posBuf));
         SendMessageW(g_hwndStatus, SB_SETTEXTW, 1, reinterpret_cast<LPARAM>(infoBuf));
     } else {
@@ -70,7 +81,7 @@ void ApplyEditorFont() {
     int height = -MulDiv(g_fontPt, GetDeviceCaps(hdc, LOGPIXELSY), 72);
     ReleaseDC(g_hwndMain, hdc);
 
-    const wchar_t* face = (g_era <= ShellEra::LunaXP) ? L"Lucida Console" : L"Consolas";
+    const wchar_t* face = (g_era <= ShellEra::WinXP) ? L"Lucida Console" : L"Consolas";
     HFONT hNew = CreateFontW(height, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                              CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, face);
@@ -90,8 +101,8 @@ void ResizeLayout() {
         GetWindowRect(g_hwndStatus, &sr);
         statusH = sr.bottom - sr.top;
         int w = rc.right - rc.left;
-        if (g_era <= ShellEra::LunaXP) {
-            int parts[2] = { w - 140, -1 };
+        if (g_era <= ShellEra::Win7) {
+            int parts[2] = { w - 210, -1 };
             SendMessageW(g_hwndStatus, SB_SETPARTS, 2, reinterpret_cast<LPARAM>(parts));
         } else {
             int parts[4] = { w - 310, w - 240, w - 110, -1 };
@@ -101,12 +112,50 @@ void ResizeLayout() {
     MoveWindow(g_hwndEdit, 0, 0, rc.right - rc.left, (rc.bottom - rc.top) - statusH, TRUE);
 }
 
+void ApplyEraStyle(ShellEra newEra) {
+    g_era = newEra;
+    LONG_PTR exStyle = GetWindowLongPtrW(g_hwndEdit, GWL_EXSTYLE);
+    if (g_era <= ShellEra::WinVista) exStyle |= WS_EX_CLIENTEDGE;
+    else exStyle &= ~WS_EX_CLIENTEDGE;
+    SetWindowLongPtrW(g_hwndEdit, GWL_EXSTYLE, exStyle);
+    SetWindowPos(g_hwndEdit, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+
+    g_fontPt = (g_era <= ShellEra::WinXP) ? 10 : 11;
+    ApplyEditorFont();
+    ResizeLayout();
+
+    HMENU hMenu = GetMenu(g_hwndMain);
+    CheckMenuRadioItem(hMenu, ID_ERA_2000, ID_ERA_10, ID_ERA_2000 + static_cast<int>(g_era), MF_BYCOMMAND);
+}
+
 std::wstring GetEditorText() {
     int len = GetWindowTextLengthW(g_hwndEdit);
     std::wstring buf(len + 1, L'\0');
     GetWindowTextW(g_hwndEdit, buf.data(), len + 1);
     buf.resize(len);
     return buf;
+}
+
+bool DoFindNext(bool matchCase) {
+    if (!g_findWhat[0]) return false;
+    std::wstring text = GetEditorText();
+    std::wstring needle = g_findWhat;
+    if (!matchCase) {
+        for (auto& c : text) c = towlower(c);
+        for (auto& c : needle) c = towlower(c);
+    }
+    DWORD start = 0, end = 0;
+    SendMessageW(g_hwndEdit, EM_GETSEL, reinterpret_cast<WPARAM>(&start), reinterpret_cast<LPARAM>(&end));
+    size_t pos = text.find(needle, end);
+    if (pos == std::wstring::npos && end > 0) pos = text.find(needle, 0);
+    if (pos != std::wstring::npos) {
+        SendMessageW(g_hwndEdit, EM_SETSEL, pos, pos + needle.size());
+        SendMessageW(g_hwndEdit, EM_SCROLLCARET, 0, 0);
+        UpdateStatusBar();
+        return true;
+    }
+    MessageBoxW(g_hwndMain, L"Cannot find the specified text.", L"Notepad", MB_ICONINFORMATION);
+    return false;
 }
 
 void DoOpenPath(const std::wstring& path) {
@@ -155,6 +204,48 @@ bool DoSave(bool saveAs) {
     return false;
 }
 
+void ShowGoToLineDialog() {
+    LRESULT totalLines = SendMessageW(g_hwndEdit, EM_GETLINECOUNT, 0, 0);
+    wchar_t prompt[96];
+    wsprintfW(prompt, L"Go to line (1 - %d):", static_cast<int>(totalLines));
+
+    HWND hDlg = CreateWindowExW(WS_EX_DLGMODALFRAME, L"#32770", L"Go To Line",
+                                WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+                                300, 260, 260, 125, g_hwndMain, nullptr, GetModuleHandleW(nullptr), nullptr);
+    CreateWindowExW(0, L"STATIC", prompt, WS_CHILD | WS_VISIBLE, 14, 12, 220, 18, hDlg, nullptr, nullptr, nullptr);
+    HWND hBox = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"1", WS_CHILD | WS_VISIBLE | ES_NUMBER, 14, 34, 220, 22, hDlg, reinterpret_cast<HMENU>(10), nullptr, nullptr);
+    HWND hOk = CreateWindowExW(0, L"BUTTON", L"Go To", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON, 154, 64, 80, 24, hDlg, reinterpret_cast<HMENU>(IDOK), nullptr, nullptr);
+    SendMessageW(hBox, EM_SETSEL, 0, -1);
+    SetFocus(hBox);
+    EnableWindow(g_hwndMain, FALSE);
+
+    MSG msg{};
+    bool done = false;
+    while (!done && GetMessageW(&msg, nullptr, 0, 0)) {
+        if (msg.message == WM_KEYDOWN && msg.wParam == VK_ESCAPE) done = true;
+        else if ((msg.message == WM_KEYDOWN && msg.wParam == VK_RETURN) ||
+                 (msg.message == WM_LBUTTONUP && msg.hwnd == hOk)) {
+            wchar_t num[32] = {};
+            GetWindowTextW(hBox, num, 32);
+            int target = _wtoi(num);
+            if (target >= 1 && target <= totalLines) {
+                LRESULT idx = SendMessageW(g_hwndEdit, EM_LINEINDEX, target - 1, 0);
+                SendMessageW(g_hwndEdit, EM_SETSEL, idx, idx);
+                SendMessageW(g_hwndEdit, EM_SCROLLCARET, 0, 0);
+                UpdateStatusBar();
+            }
+            done = true;
+        }
+        if (!IsDialogMessageW(hDlg, &msg)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    EnableWindow(g_hwndMain, TRUE);
+    DestroyWindow(hDlg);
+    SetFocus(g_hwndEdit);
+}
+
 HMENU BuildMenus() {
     HMENU hMenu = CreateMenu();
     HMENU hFile = CreatePopupMenu();
@@ -172,11 +263,24 @@ HMENU BuildMenus() {
     AppendMenuW(hEdit, MF_STRING, ID_EDIT_COPY, L"&Copy\tCtrl+C");
     AppendMenuW(hEdit, MF_STRING, ID_EDIT_PASTE, L"&Paste\tCtrl+V");
     AppendMenuW(hEdit, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hEdit, MF_STRING, ID_EDIT_FIND, L"&Find...\tCtrl+F");
+    AppendMenuW(hEdit, MF_STRING, ID_EDIT_FINDNEXT, L"Find &Next\tF3");
+    AppendMenuW(hEdit, MF_STRING, ID_EDIT_REPLACE, L"&Replace...\tCtrl+H");
+    AppendMenuW(hEdit, MF_STRING, ID_EDIT_GOTO, L"&Go To...\tCtrl+G");
+    AppendMenuW(hEdit, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hEdit, MF_STRING, ID_EDIT_SELECTALL, L"Select &All\tCtrl+A");
     AppendMenuW(hEdit, MF_STRING, ID_EDIT_TIMEDATE, L"Time/&Date\tF5");
 
     HMENU hFmt = CreatePopupMenu();
     AppendMenuW(hFmt, MF_STRING, ID_FMT_TOGGLE_EOL, L"Toggle &Line Ending (CRLF / LF)\tCtrl+L");
+
+    HMENU hEraMenu = CreatePopupMenu();
+    AppendMenuW(hEraMenu, MF_STRING, ID_ERA_2000, L"Windows &2000");
+    AppendMenuW(hEraMenu, MF_STRING, ID_ERA_XP, L"Windows &XP");
+    AppendMenuW(hEraMenu, MF_STRING, ID_ERA_VISTA, L"Windows &Vista");
+    AppendMenuW(hEraMenu, MF_STRING, ID_ERA_7, L"Windows &7");
+    AppendMenuW(hEraMenu, MF_STRING, ID_ERA_8, L"Windows &8 / 8.1");
+    AppendMenuW(hEraMenu, MF_STRING, ID_ERA_10, L"Windows &10");
 
     HMENU hView = CreatePopupMenu();
     AppendMenuW(hView, MF_STRING, ID_VIEW_ZOOMIN, L"Zoom &In\tCtrl++");
@@ -184,6 +288,7 @@ HMENU BuildMenus() {
     AppendMenuW(hView, MF_STRING, ID_VIEW_ZOOMRESET, L"&Restore Default Zoom\tCtrl+0");
     AppendMenuW(hView, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hView, MF_STRING | MF_CHECKED, ID_VIEW_STATUSBAR, L"&Status Bar");
+    AppendMenuW(hView, MF_POPUP, reinterpret_cast<UINT_PTR>(hEraMenu), L"&Era Style Preview");
     AppendMenuW(hView, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hView, MF_STRING, ID_TOOLS_TERMINAL, L"Open Folder in &Linux Terminal\tCtrl+T");
 
@@ -199,12 +304,58 @@ HMENU BuildMenus() {
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == g_uFindMsg && g_uFindMsg != 0) {
+        auto* pfr = reinterpret_cast<FINDREPLACEW*>(lParam);
+        if (pfr->Flags & FR_DIALOGTERM) {
+            g_hwndFindDlg = nullptr;
+        } else if (pfr->Flags & FR_FINDNEXT) {
+            DoFindNext((pfr->Flags & FR_MATCHCASE) != 0);
+        } else if (pfr->Flags & FR_REPLACE) {
+            DWORD s = 0, e = 0;
+            SendMessageW(g_hwndEdit, EM_GETSEL, reinterpret_cast<WPARAM>(&s), reinterpret_cast<LPARAM>(&e));
+            if (e > s) SendMessageW(g_hwndEdit, EM_REPLACESEL, TRUE, reinterpret_cast<LPARAM>(g_replaceWith));
+            DoFindNext((pfr->Flags & FR_MATCHCASE) != 0);
+        } else if (pfr->Flags & FR_REPLACEALL) {
+            bool matchCase = (pfr->Flags & FR_MATCHCASE) != 0;
+            std::wstring text = GetEditorText();
+            std::wstring needle = g_findWhat;
+            std::wstring hay = text;
+            if (!matchCase) {
+                for (auto& c : hay) c = towlower(c);
+                for (auto& c : needle) c = towlower(c);
+            }
+            if (!needle.empty()) {
+                std::wstring replaced;
+                replaced.reserve(text.size());
+                size_t pos = 0;
+                bool changed = false;
+                while (true) {
+                    size_t found = hay.find(needle, pos);
+                    if (found == std::wstring::npos) {
+                        replaced.append(text, pos, std::wstring::npos);
+                        break;
+                    }
+                    replaced.append(text, pos, found - pos);
+                    replaced.append(g_replaceWith);
+                    pos = found + needle.size();
+                    changed = true;
+                }
+                if (changed) {
+                    SetWindowTextW(g_hwndEdit, replaced.c_str());
+                    g_dirty = true;
+                    UpdateTitle();
+                }
+            }
+        }
+        return 0;
+    }
+
     switch (msg) {
         case WM_CREATE: {
             g_hwndMain = hwnd;
+            g_uFindMsg = RegisterWindowMessageW(FINDMSGSTRINGW);
             g_hwndEdit = CreateWindowExW(
-                (g_era <= ShellEra::LunaXP) ? WS_EX_CLIENTEDGE : 0,
-                L"EDIT", L"",
+                0, L"EDIT", L"",
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_LEFT | ES_MULTILINE | ES_AUTOVSCROLL | ES_NOHIDESEL,
                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(1), GetModuleHandleW(nullptr), nullptr);
             SendMessageW(g_hwndEdit, EM_SETLIMITTEXT, 0, 0);
@@ -213,12 +364,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 0, STATUSCLASSNAMEW, nullptr,
                 WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(2), GetModuleHandleW(nullptr), nullptr);
-
-            g_fontPt = (g_era <= ShellEra::LunaXP) ? 10 : 11;
-            ApplyEditorFont();
-            ResizeLayout();
+            ApplyEraStyle(g_era);
             UpdateTitle();
-            UpdateStatusBar();
             return 0;
         }
         case WM_SIZE:
@@ -233,7 +380,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 UpdateStatusBar();
                 return 0;
             }
-            switch (LOWORD(wParam)) {
+            int cmd = LOWORD(wParam);
+            if (cmd >= ID_ERA_2000 && cmd <= ID_ERA_10) {
+                ApplyEraStyle(static_cast<ShellEra>(cmd - ID_ERA_2000));
+                return 0;
+            }
+            switch (cmd) {
                 case ID_FILE_NEW:
                     SetWindowTextW(g_hwndEdit, L"");
                     g_filePath.clear();
@@ -248,6 +400,32 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case ID_EDIT_CUT: SendMessageW(g_hwndEdit, WM_CUT, 0, 0); break;
                 case ID_EDIT_COPY: SendMessageW(g_hwndEdit, WM_COPY, 0, 0); break;
                 case ID_EDIT_PASTE: SendMessageW(g_hwndEdit, WM_PASTE, 0, 0); break;
+                case ID_EDIT_FIND:
+                    if (!g_hwndFindDlg) {
+                        ZeroMemory(&g_fr, sizeof(g_fr));
+                        g_fr.lStructSize = sizeof(g_fr);
+                        g_fr.hwndOwner = hwnd;
+                        g_fr.lpstrFindWhat = g_findWhat;
+                        g_fr.wFindWhatLen = _countof(g_findWhat);
+                        g_fr.Flags = FR_DOWN;
+                        g_hwndFindDlg = FindTextW(&g_fr);
+                    }
+                    break;
+                case ID_EDIT_FINDNEXT: DoFindNext((g_fr.Flags & FR_MATCHCASE) != 0); break;
+                case ID_EDIT_REPLACE:
+                    if (!g_hwndFindDlg) {
+                        ZeroMemory(&g_fr, sizeof(g_fr));
+                        g_fr.lStructSize = sizeof(g_fr);
+                        g_fr.hwndOwner = hwnd;
+                        g_fr.lpstrFindWhat = g_findWhat;
+                        g_fr.lpstrReplaceWith = g_replaceWith;
+                        g_fr.wFindWhatLen = _countof(g_findWhat);
+                        g_fr.wReplaceWithLen = _countof(g_replaceWith);
+                        g_fr.Flags = FR_DOWN;
+                        g_hwndFindDlg = ReplaceTextW(&g_fr);
+                    }
+                    break;
+                case ID_EDIT_GOTO: ShowGoToLineDialog(); break;
                 case ID_EDIT_SELECTALL: SendMessageW(g_hwndEdit, EM_SETSEL, 0, -1); break;
                 case ID_EDIT_TIMEDATE: {
                     SYSTEMTIME st{}; GetLocalTime(&st);
@@ -268,7 +446,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     if (g_fontPt > 7) { g_fontPt -= 2; ApplyEditorFont(); }
                     break;
                 case ID_VIEW_ZOOMRESET:
-                    g_fontPt = (g_era <= ShellEra::LunaXP) ? 10 : 11;
+                    g_fontPt = (g_era <= ShellEra::WinXP) ? 10 : 11;
                     ApplyEditorFont();
                     break;
                 case ID_VIEW_STATUSBAR:
@@ -281,9 +459,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     ShellExecuteW(hwnd, L"open", L"xterm", nullptr, nullptr, SW_SHOWNORMAL);
                     break;
                 case ID_HELP_ABOUT: {
-                    std::wstring msgText = L"PrismShell Notepad\nDetected Shell Era: ";
+                    std::wstring msgText = L"PrismShell Notepad\nActive Shell Era: ";
                     msgText += EraName(g_era);
-                    msgText += L"\n\nClean-room Win32/Linux editor with automatic UTF-8 & LF/CRLF support.";
+                    msgText += L"\n\nClean-room Win32/Linux editor with Find/Replace, Go To Line & UTF-8/LF support.";
                     MessageBoxW(hwnd, msgText.c_str(), L"About Notepad", MB_ICONINFORMATION);
                     break;
                 }
@@ -328,6 +506,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
         { FCONTROL | FVIRTKEY, 'N', ID_FILE_NEW },
         { FCONTROL | FVIRTKEY, 'O', ID_FILE_OPEN },
         { FCONTROL | FVIRTKEY, 'S', ID_FILE_SAVE },
+        { FCONTROL | FVIRTKEY, 'F', ID_EDIT_FIND },
+        { FVIRTKEY, VK_F3, ID_EDIT_FINDNEXT },
+        { FCONTROL | FVIRTKEY, 'H', ID_EDIT_REPLACE },
+        { FCONTROL | FVIRTKEY, 'G', ID_EDIT_GOTO },
         { FCONTROL | FVIRTKEY, 'L', ID_FMT_TOGGLE_EOL },
         { FCONTROL | FVIRTKEY, 'T', ID_TOOLS_TERMINAL },
         { FCONTROL | FVIRTKEY, VK_OEM_PLUS, ID_VIEW_ZOOMIN },
@@ -338,6 +520,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     HACCEL hAccel = CreateAcceleratorTableW(accels, _countof(accels));
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0)) {
+        if (g_hwndFindDlg && IsDialogMessageW(g_hwndFindDlg, &msg)) continue;
         if (!TranslateAcceleratorW(hwnd, hAccel, &msg)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
