@@ -4,6 +4,7 @@
 #include <propsys.h>
 #include <propvarutil.h>
 #include <richedit.h>
+#include <shellapi.h>
 #include "../wordpad/writer_ribbon_ids.h"
 
 enum UI_VIEWTYPE { UI_VIEWTYPE_RIBBON = 1 };
@@ -13,33 +14,26 @@ enum UI_COMMANDTYPE { UI_COMMANDTYPE_UNKNOWN = 0 };
 enum UI_INVALIDATIONS { UI_INVALIDATIONS_STATE = 1, UI_INVALIDATIONS_VALUE = 2, UI_INVALIDATIONS_PROPERTY = 4, UI_INVALIDATIONS_ALLPROPERTIES = 8 };
 enum UI_OWNERSHIP { UI_OWNERSHIP_TRANSFER = 0, UI_OWNERSHIP_COPY = 1 };
 
-static const CLSID CLSID_PrismUIRibbonFramework = { 0x926749fa, 0x2615, 0x4987,{ 0x88, 0x45, 0xc3, 0x3e, 0x65, 0xf2, 0xb9, 0x57 } };
-static const CLSID CLSID_PrismUIRibbonImgFactory = { 0x0f7434b6, 0x59b6, 0x4250,{ 0x99, 0x9e, 0xd1, 0x68, 0xd6, 0xae, 0x42, 0x93 } };
-static const IID IID_PrismIUIFramework = { 0xf4f0385d, 0x6872, 0x43a8,{ 0xad, 0x09, 0x4c, 0x33, 0x9c, 0xb3, 0xf5, 0xc5 } };
-static const IID IID_PrismIUIApplication = { 0xd428903c, 0x729a, 0x491d,{ 0x91, 0x0d, 0x68, 0x2a, 0x08, 0xff, 0x25, 0x22 } };
-static const IID IID_PrismIUICommandHandler = { 0x75ae0a2d, 0xdc03, 0x4c9f,{ 0x88, 0x83, 0x06, 0x96, 0x60, 0xd0, 0xbe, 0xb6 } };
-static const IID IID_PrismIUIRibbon = { 0x803982ab, 0x370a, 0x4f7e,{ 0xa9, 0xe7, 0x87, 0x84, 0x03, 0x6a, 0x6e, 0x26 } };
-static const IID IID_PrismIUIImageFromBitmap = { 0x18aba7f3, 0x4c1c, 0x4ba2,{ 0xbf, 0x6c, 0xf5, 0xc3, 0x32, 0x6f, 0xa8, 0x16 } };
-static const IID IID_PrismIUIImage = { 0x23c8c838, 0x4de6, 0x436b,{ 0xab, 0x01, 0x55, 0x54, 0xbb, 0x7c, 0x30, 0xdf } };
+static const CLSID CLSID_PrismUIRibbonFramework = { 0x926749fa, 0x2615, 0x4987, { 0x88, 0x45, 0xc3, 0x3e, 0x65, 0xf2, 0xb9, 0x57 } };
+static const CLSID CLSID_PrismUIRibbonImgFactory = { 0x0f7434b6, 0x59b6, 0x4250, { 0x99, 0x9e, 0xd1, 0x68, 0xd6, 0xae, 0x42, 0x93 } };
+static const IID IID_PrismIUIFramework = { 0xf4f0385d, 0x6872, 0x43a8, { 0xad, 0x09, 0x4c, 0x33, 0x9c, 0xb3, 0xf5, 0xc5 } };
+static const IID IID_PrismIUIApplication = { 0xd428903c, 0x729a, 0x491d, { 0x91, 0x0d, 0x68, 0x2a, 0x08, 0xff, 0x25, 0x22 } };
+static const IID IID_PrismIUICommandHandler = { 0x75ae0a2d, 0xdc03, 0x4c9f, { 0x88, 0x83, 0x06, 0x96, 0x60, 0xd0, 0xbe, 0xb6 } };
+static const IID IID_PrismIUIRibbon = { 0x803982ab, 0x370a, 0x4f7e, { 0xa9, 0xe7, 0x87, 0x84, 0x03, 0x6a, 0x6e, 0x26 } };
+static const IID IID_PrismIUIImageFromBitmap = { 0x18aba7f3, 0x4c1c, 0x4ba2, { 0xbf, 0x6c, 0xf5, 0xc3, 0x32, 0x6f, 0xa8, 0x16 } };
+static const IID IID_PrismIUIImage = { 0x23c8c838, 0x4de6, 0x436b, { 0xab, 0x01, 0x55, 0x54, 0xbb, 0x7c, 0x30, 0xdf } };
 
-// UI_PKEY_SmallImage (pid 100) and UI_PKEY_LargeImage (pid 101)
-static const PROPERTYKEY PKEY_SmallImage = { { 0x00000009, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
-static const PROPERTYKEY PKEY_LargeImage = { { 0x00000007, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
+static const PROPERTYKEY PKEY_SmallImage = { { 0x00000009, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
+static const PROPERTYKEY PKEY_LargeImage = { { 0x00000007, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
 
-// Font keys: the first field is the decimal property index, the last is the VARTYPE
-static const PROPERTYKEY PKEY_FontProperties = { { 300, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
-static const PROPERTYKEY PKEY_FontFamily = { { 301, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 31 };
-static const PROPERTYKEY PKEY_FontSize = { { 302, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 14 };
-static const PROPERTYKEY PKEY_FontBold = { { 303, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontItalic = { { 304, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontUnderline = { { 305, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontStrike = { { 306, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontFgColor = { { 308, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontChanged = { { 312, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
-
-struct IPrismUISimplePropertySet : public IUnknown {
-    virtual HRESULT STDMETHODCALLTYPE GetValue(REFPROPERTYKEY key, PROPVARIANT* value) = 0;
-};
+static const PROPERTYKEY PKEY_FontProperties = { { 0x00000300, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontFamily     = { { 0x00000301, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 8 };
+static const PROPERTYKEY PKEY_FontSize       = { { 0x00000302, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 5 };
+static const PROPERTYKEY PKEY_FontBold       = { { 0x00000303, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontItalic     = { { 0x00000304, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontUnderline  = { { 0x00000305, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontStrike     = { { 0x00000306, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontFgColor    = { { 0x00000308, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
 
 struct IPrismIUIImage : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE GetBitmap(HBITMAP* bitmap) = 0;
@@ -80,37 +74,129 @@ struct IPrismIUIFramework : public IUnknown {
 
 inline int MapCmdToWordPadBmpBase(UINT32 cmdId) {
     switch (cmdId) {
-    case 101: return 60001; // New
-    case 102: return 60009; // Open
-    case 103: return 60017; // Save
-    case 104: return 60161; // Save As
-    case 106: return 60257; // Exit
-    case 701: return 60249; // About
-    case 201: return 51001; // Undo
-    case 205: return 51006; // Redo
-    case 204: return 60265; // Paste
-    case 202: return 60285; // Cut
-    case 203: return 60289; // Copy
-    case 405: return 51011; // Decrease Indent
-    case 406: return 51016; // Increase Indent
-    case 404: return 51031; // Bullets
-    case 407: return 60297; // Line Spacing
-    case 401: return 51021; // Align Left
-    case 402: return 60293; // Align Center
-    case 403: return 51026; // Align Right
-    case 408: return 60303; // Justify
-    case 420: return 60308; // Picture
-    case 421: return 60332; // Paint drawing
-    case 422: return 60340; // Date and time
-    case 423: return 60348; // Insert object
-    case 430: return 60356; // Find
-    case 431: return 60360; // Replace
-    case 432: return 60365; // Select all
-    case 650: return 60405; // Zoom in
-    case 651: return 60413; // Zoom out
-    case 652: return 60421; // Zoom 100%
+        case 101: return 60001; // New
+        case 102: return 60009; // Open
+        case 103: return 60017; // Save
+        case 104: return 60161; // Save As
+        case 106: return 60257; // Exit
+        case 701: return 60249; // About
+        case 201: return 51001; // Undo
+        case 205: return 51006; // Redo
+        case 204: return 60265; // Paste
+        case 202: return 60285; // Cut
+        case 203: return 60289; // Copy
+        case 405: return 51011; // Decrease Indent
+        case 406: return 51016; // Increase Indent
+        case 404: return 51031; // Bullets
+        case 407: return 60297; // Line Spacing
+        case 401: return 51021; // Align Left
+        case 402: return 60293; // Align Center
+        case 403: return 51026; // Align Right
+        case 408: return 60303; // Justify
+        case 420: return 60308; // Picture
+        case 421: return 60332; // Paint drawing
+        case 422: return 60340; // Date and time
+        case 423: return 60348; // Insert object
+        case 430: return 60356; // Find
+        case 431: return 60360; // Replace
+        case 432: return 60365; // Select all
+        case 650: return 60405; // Zoom in
+        case 651: return 60413; // Zoom out
+        case 652: return 60421; // Zoom 100%
     }
     return 0;
+}
+
+inline HBITMAP CreateCleanRoomFallbackBitmap(UINT32 cmdId, int size) {
+    // Try shell32.dll system icon first when available, else render a crisp clean-room GDI badge
+    int shellIdx = -1;
+    const wchar_t* glyph = L"*";
+    COLORREF bg = RGB(58, 118, 192);
+    switch (cmdId) {
+        case 101: shellIdx = 0;   glyph = L"N";   break;
+        case 102: shellIdx = 4;   glyph = L"O";   bg = RGB(214, 162, 42); break;
+        case 103: case 104: shellIdx = 6; glyph = L"S"; break;
+        case 106: shellIdx = 27;  glyph = L"X";   bg = RGB(180, 62, 62); break;
+        case 701: shellIdx = 23;  glyph = L"?";   break;
+        case 201: glyph = L"<-";  break;
+        case 205: glyph = L"->";  break;
+        case 204: shellIdx = 260; glyph = L"P";   bg = RGB(214, 162, 42); break;
+        case 202: glyph = L"X";   bg = RGB(96, 112, 134); break;
+        case 203: shellIdx = 134; glyph = L"C";   break;
+        case 405: glyph = L"<<";  bg = RGB(96, 112, 134); break;
+        case 406: glyph = L">>";  bg = RGB(96, 112, 134); break;
+        case 404: glyph = L"::";  bg = RGB(96, 112, 134); break;
+        case 407: glyph = L"=";   bg = RGB(96, 112, 134); break;
+        case 401: glyph = L"L";   bg = RGB(96, 112, 134); break;
+        case 402: glyph = L"C";   bg = RGB(96, 112, 134); break;
+        case 403: glyph = L"R";   bg = RGB(96, 112, 134); break;
+        case 408: glyph = L"J";   bg = RGB(96, 112, 134); break;
+        case 420: shellIdx = 141; glyph = L"Img"; bg = RGB(46, 148, 138); break;
+        case 421: shellIdx = 142; glyph = L"Art"; bg = RGB(214, 162, 42); break;
+        case 422: shellIdx = 21;  glyph = L"12";  break;
+        case 423: shellIdx = 1;   glyph = L"Obj"; bg = RGB(96, 112, 134); break;
+        case 430: shellIdx = 22;  glyph = L"Fnd"; break;
+        case 431: glyph = L"Rep"; bg = RGB(96, 112, 134); break;
+        case 432: glyph = L"All"; bg = RGB(96, 112, 134); break;
+        case 650: shellIdx = 22;  glyph = L"+";   break;
+        case 651: shellIdx = 22;  glyph = L"-";   break;
+        case 652: glyph = L"100"; bg = RGB(46, 148, 138); break;
+    }
+
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = size;
+    bi.bmiHeader.biHeight = -size;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    DWORD* pixels = nullptr;
+    HDC screen = GetDC(nullptr);
+    HBITMAP hbmp = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, reinterpret_cast<void**>(&pixels), nullptr, 0);
+    HDC memDC = CreateCompatibleDC(screen);
+    HGDIOBJ oldBmp = SelectObject(memDC, hbmp);
+
+    if (shellIdx >= 0) {
+        HICON hL = nullptr, hS = nullptr;
+        if (ExtractIconExW(L"shell32.dll", shellIdx, size >= 32 ? &hL : nullptr, size < 32 ? &hS : nullptr, 1) > 0) {
+            HICON hIc = (size >= 32) ? hL : hS;
+            if (hIc) {
+                DrawIconEx(memDC, 0, 0, hIc, size, size, 0, nullptr, DI_NORMAL);
+                DestroyIcon(hIc);
+                SelectObject(memDC, oldBmp);
+                DeleteDC(memDC);
+                ReleaseDC(nullptr, screen);
+                return hbmp;
+            }
+        }
+    }
+
+    // Crisp clean-room GDI fallback badge with full alpha
+    HBRUSH hBr = CreateSolidBrush(bg);
+    RECT rc = { 1, 1, size - 1, size - 1 };
+    FillRect(memDC, &rc, hBr);
+    DeleteObject(hBr);
+
+    HFONT hFnt = CreateFontW(-(size >= 32 ? 12 : 9), 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+    HGDIOBJ oldFnt = SelectObject(memDC, hFnt);
+    SetBkMode(memDC, TRANSPARENT);
+    SetTextColor(memDC, RGB(255, 255, 255));
+    DrawTextW(memDC, glyph, -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    SelectObject(memDC, oldFnt);
+    DeleteObject(hFnt);
+
+    if (pixels) {
+        for (int i = 0; i < size * size; ++i) {
+            if (pixels[i] != 0) pixels[i] |= 0xFF000000;
+        }
+    }
+
+    SelectObject(memDC, oldBmp);
+    DeleteDC(memDC);
+    ReleaseDC(nullptr, screen);
+    return hbmp;
 }
 
 class NativeRibbonHost : public IPrismIUIApplication, public IPrismUICommandHandler {
@@ -148,8 +234,7 @@ public:
                     pRib->Release();
                 }
                 if (hwndParent) PostMessageW(hwndParent, WM_SIZE, 0, 0);
-            }
-            else if (verb == UI_VIEWVERB_DESTROY) {
+            } else if (verb == UI_VIEWVERB_DESTROY) {
                 ribbonHeight = 0;
             }
         }
@@ -195,7 +280,7 @@ public:
                 else if (v.ulVal == 1) { cf.dwMask |= mask; cf.dwEffects &= ~eff; }
             }
             PropVariantClear(&v);
-            };
+        };
         readTri(PKEY_FontBold, CFM_BOLD, CFE_BOLD);
         readTri(PKEY_FontItalic, CFM_ITALIC, CFE_ITALIC);
         readTri(PKEY_FontUnderline, CFM_UNDERLINE, CFE_UNDERLINE);
@@ -214,67 +299,15 @@ public:
         }
     }
 
-    // Ask the ribbon to re-read the font at the current selection
-    void RefreshFont() {
-        if (active && pFramework)
-            pFramework->InvalidateUICommand(310, UI_INVALIDATIONS_PROPERTY, &PKEY_FontProperties);
-    }
-
-    // Copy the selection's formatting into the ribbon's font store
-    void FillFontStore(IPropertyStore* store) {
-        CHARFORMAT2W cf{};
-        cf.cbSize = sizeof(cf);
-        SendMessageW(hwndRich, EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
-        PROPVARIANT pv;
-
-        // A mixed selection is shown as a blank name and size
-        PropVariantInit(&pv);
-        const wchar_t* face = (cf.dwMask & CFM_FACE) ? cf.szFaceName : L"";
-        size_t bytes = (wcslen(face) + 1) * sizeof(wchar_t);
-        pv.pwszVal = static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
-        if (pv.pwszVal) {
-            memcpy(pv.pwszVal, face, bytes);
-            pv.vt = VT_LPWSTR;
-            store->SetValue(PKEY_FontFamily, pv);
-        }
-        PropVariantClear(&pv);
-
-        DECIMAL size{};
-        VarDecFromR8((cf.dwMask & CFM_SIZE) ? cf.yHeight / 20.0 : 0.0, &size);
-        PropVariantInit(&pv);
-        pv.decVal = size;
-        pv.vt = VT_DECIMAL;  // set after decVal, which overlaps vt
-        store->SetValue(PKEY_FontSize, pv);
-
-        // 1 = not set, 2 = set
-        auto writeTri = [&](REFPROPERTYKEY key, DWORD mask, DWORD eff) {
-            PROPVARIANT v; PropVariantInit(&v);
-            v.vt = VT_UI4;
-            v.ulVal = ((cf.dwMask & mask) && (cf.dwEffects & eff)) ? 2 : 1;
-            store->SetValue(key, v);
-            };
-        writeTri(PKEY_FontBold, CFM_BOLD, CFE_BOLD);
-        writeTri(PKEY_FontItalic, CFM_ITALIC, CFE_ITALIC);
-        writeTri(PKEY_FontUnderline, CFM_UNDERLINE, CFE_UNDERLINE);
-        writeTri(PKEY_FontStrike, CFM_STRIKEOUT, CFE_STRIKEOUT);
-    }
-
-    HRESULT STDMETHODCALLTYPE Execute(UINT32 commandId, UI_EXECUTIONVERB verb, const PROPERTYKEY* key, const PROPVARIANT* currentValue, void* commandExecutionProperties) override {
+    HRESULT STDMETHODCALLTYPE Execute(UINT32 commandId, UI_EXECUTIONVERB verb, const PROPERTYKEY* key, const PROPVARIANT* currentValue, void*) override {
         if (commandId == 310 && key && *key == PKEY_FontProperties && currentValue && currentValue->vt == VT_UNKNOWN && currentValue->punkVal) {
-            // Hover previews are ignored, since nothing here would undo them
-            if (verb != UI_EXECUTIONVERB_EXECUTE) return S_OK;
-            // Apply only what the user changed, so a mixed selection keeps the rest
-            PROPVARIANT changed; PropVariantInit(&changed);
-            auto* props = static_cast<IPrismUISimplePropertySet*>(commandExecutionProperties);
-            IUnknown* source = currentValue->punkVal;
-            if (props && SUCCEEDED(props->GetValue(PKEY_FontChanged, &changed)) && changed.vt == VT_UNKNOWN && changed.punkVal)
-                source = changed.punkVal;
-            IPropertyStore* store = nullptr;
-            if (SUCCEEDED(source->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store))) && store) {
-                ApplyFontStore(store);
-                store->Release();
+            if (verb == UI_EXECUTIONVERB_EXECUTE || verb == UI_EXECUTIONVERB_PREVIEW) {
+                IPropertyStore* store = nullptr;
+                if (SUCCEEDED(currentValue->punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store))) && store) {
+                    ApplyFontStore(store);
+                    store->Release();
+                }
             }
-            PropVariantClear(&changed);
             return S_OK;
         }
         if (verb == UI_EXECUTIONVERB_EXECUTE && hwndParent) {
@@ -283,28 +316,53 @@ public:
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE UpdateProperty(UINT32 commandId, REFPROPERTYKEY key, const PROPVARIANT* currentValue, PROPVARIANT* newValue) override {
-        if (commandId == 310 && key == PKEY_FontProperties) {
-            if (!newValue || !hwndRich || !currentValue || currentValue->vt != VT_UNKNOWN || !currentValue->punkVal)
-                return E_NOTIMPL;
+        HRESULT STDMETHODCALLTYPE UpdateProperty(UINT32 commandId, REFPROPERTYKEY key, const PROPVARIANT* currentValue, PROPVARIANT* newValue) override {
+        if (!newValue) return E_POINTER;
+        if (commandId == 310 && key == PKEY_FontProperties && currentValue && currentValue->vt == VT_UNKNOWN && currentValue->punkVal && hwndRich) {
             IPropertyStore* store = nullptr;
-            if (FAILED(currentValue->punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store))) || !store)
-                return E_NOTIMPL;
-            FillFontStore(store);
-            PropVariantInit(newValue);
-            newValue->vt = VT_UNKNOWN;
-            newValue->punkVal = store;  // the reference passes to the ribbon
-            return S_OK;
+            if (SUCCEEDED(currentValue->punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store))) && store) {
+                CHARFORMAT2W cf{}; cf.cbSize = sizeof(cf);
+                SendMessageW(hwndRich, EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
+                PROPVARIANT pv;
+                if (cf.szFaceName[0]) {
+                    InitPropVariantFromString(cf.szFaceName, &pv);
+                    store->SetValue(PKEY_FontFamily, pv);
+                    PropVariantClear(&pv);
+                }
+                if (cf.yHeight > 0) {
+                    PropVariantInit(&pv); pv.vt = VT_DECIMAL;
+                    VarDecFromR8(static_cast<double>(cf.yHeight) / 20.0, &pv.decVal);
+                    store->SetValue(PKEY_FontSize, pv);
+                    PropVariantClear(&pv);
+                }
+                auto setTri = [&](REFPROPERTYKEY k, DWORD mask, DWORD eff) {
+                    PROPVARIANT v; PropVariantInit(&v); v.vt = VT_UI4;
+                    v.ulVal = (cf.dwMask & mask) ? ((cf.dwEffects & eff) ? 2 : 1) : 0;
+                    store->SetValue(k, v);
+                };
+                setTri(PKEY_FontBold, CFM_BOLD, CFE_BOLD);
+                setTri(PKEY_FontItalic, CFM_ITALIC, CFE_ITALIC);
+                setTri(PKEY_FontUnderline, CFM_UNDERLINE, CFE_UNDERLINE);
+                setTri(PKEY_FontStrike, CFM_STRIKEOUT, CFE_STRIKEOUT);
+                PropVariantInit(newValue);
+                newValue->vt = VT_UNKNOWN;
+                newValue->punkVal = store;
+                return S_OK;
+            }
         }
-        if (!newValue || !hWordPadRes || !pImgFactory) return E_NOTIMPL;
+        if (!pImgFactory) return E_NOTIMPL;
         bool isLarge = (key == PKEY_LargeImage);
         bool isSmall = (key == PKEY_SmallImage);
         if (!isLarge && !isSmall) return E_NOTIMPL;
+        HBITMAP hbmp = nullptr;
         int baseId = MapCmdToWordPadBmpBase(commandId);
-        if (baseId == 0) return E_NOTIMPL;
-        // +0 = 16x16 small bitmap, +3 = 32x32 large bitmap inside wordpad.exe
-        int resId = baseId + (isLarge ? 3 : 0);
-        HBITMAP hbmp = static_cast<HBITMAP>(LoadImageW(hWordPadRes, MAKEINTRESOURCEW(resId), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
+        if (hWordPadRes && baseId != 0) {
+            int resId = baseId + (isLarge ? 3 : 0);
+            hbmp = static_cast<HBITMAP>(LoadImageW(hWordPadRes, MAKEINTRESOURCEW(resId), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
+        }
+        if (!hbmp) {
+            hbmp = CreateCleanRoomFallbackBitmap(commandId, isLarge ? 32 : 16);
+        }
         if (!hbmp) return E_NOTIMPL;
         IPrismIUIImage* pImg = nullptr;
         if (SUCCEEDED(pImgFactory->CreateImage(hbmp, UI_OWNERSHIP_TRANSFER, &pImg)) && pImg) {
@@ -327,7 +385,11 @@ public:
         }
         CoCreateInstance(CLSID_PrismUIRibbonImgFactory, nullptr, CLSCTX_INPROC_SERVER,
             IID_PrismIUIImageFromBitmap, reinterpret_cast<void**>(&pImgFactory));
-        hWordPadRes = LoadLibraryExW(L"C:\\\\Program Files\\\\Windows NT\\\\Accessories\\\\wordpad.exe", nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        // Probe wordpad.exe.orig first (if install.sh backed it up), then wordpad.exe
+        hWordPadRes = LoadLibraryExW(L"C:\\Program Files\\Windows NT\\Accessories\\wordpad.exe.orig", nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        if (!hWordPadRes) {
+            hWordPadRes = LoadLibraryExW(L"C:\\Program Files\\Windows NT\\Accessories\\wordpad.exe", nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        }
         if (FAILED(pFramework->Initialize(hwnd, this))) {
             pFramework->Release();
             pFramework = nullptr;
@@ -340,14 +402,18 @@ public:
             return false;
         }
         active = true;
-        // Refresh only the images. Invalidating every property also re-queries the
-        // labels, which UpdateProperty does not supply.
-        for (UINT32 id = 101; id <= 701; ++id) {
-            if (!MapCmdToWordPadBmpBase(id)) continue;
-            pFramework->InvalidateUICommand(id, UI_INVALIDATIONS_PROPERTY, &PKEY_LargeImage);
-            pFramework->InvalidateUICommand(id, UI_INVALIDATIONS_PROPERTY, &PKEY_SmallImage);
+        const UINT32 cmds[] = { 101, 102, 103, 104, 106, 701, 201, 205, 204, 202, 203, 405, 406, 404, 407, 401, 402, 403, 408, 420, 421, 422, 423, 430, 431, 432, 650, 651, 652 };
+        for (UINT32 c : cmds) {
+            pFramework->InvalidateUICommand(c, UI_INVALIDATIONS_PROPERTY, &PKEY_LargeImage);
+            pFramework->InvalidateUICommand(c, UI_INVALIDATIONS_PROPERTY, &PKEY_SmallImage);
         }
         return true;
+    }
+
+        void RefreshFont() {
+        if (active && pFramework) {
+            pFramework->InvalidateUICommand(310, UI_INVALIDATIONS_PROPERTY, &PKEY_FontProperties);
+        }
     }
 
     void Shutdown() {
@@ -368,3 +434,5 @@ public:
         ribbonHeight = 0;
     }
 };
+
+

@@ -238,9 +238,18 @@ LRESULT CALLBACK RulerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         GetClientRect(hwnd, &rc);
         FillRect(hdc, &rc, g_hDeskBrush ? g_hDeskBrush : reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1));
 
-        RECT paper = { 4, 2, rc.right - 4, rc.bottom - 2 };
+                RECT paper = { 4, 3, rc.right - 4, rc.bottom - 3 };
         FillRect(hdc, &paper, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
-        DrawEdge(hdc, &paper, EDGE_SUNKEN, BF_RECT);
+        if (g_era >= ShellEra::Win7) {
+            HPEN hRim = CreatePen(PS_SOLID, 1, RGB(172, 185, 204));
+            HGDIOBJ op = SelectObject(hdc, hRim);
+            SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, paper.left, paper.top, paper.right, paper.bottom);
+            SelectObject(hdc, op);
+            DeleteObject(hRim);
+        } else {
+            DrawEdge(hdc, &paper, EDGE_SUNKEN, BF_RECT);
+        }
 
         HPEN hPen = CreatePen(PS_SOLID, 1, RGB(95, 105, 120));
         HGDIOBJ oldPen = SelectObject(hdc, hPen);
@@ -713,3 +722,4 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     if (hRichEdit) FreeLibrary(hRichEdit);
     return static_cast<int>(msg.wParam);
 }
+
