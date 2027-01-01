@@ -12,12 +12,15 @@
 #include "../common/file_io.h"
 #include "../common/prism_ribbon.h"
 #include "../common/native_ribbon.h"
+#include "ruler.h"
 
 enum WpCmd {
     ID_WP_NEW = 101, ID_WP_OPEN, ID_WP_SAVE, ID_WP_SAVEAS, ID_WP_PRINT, ID_WP_EXIT,
     ID_WP_UNDO = 201, ID_WP_CUT, ID_WP_COPY, ID_WP_PASTE,
     ID_WP_BOLD = 301, ID_WP_ITALIC, ID_WP_UNDERLINE, ID_WP_COLOR,
     ID_WP_ALIGN_L = 401, ID_WP_ALIGN_C, ID_WP_ALIGN_R, ID_WP_BULLET,
+    ID_WP_INDENT_DEC, ID_WP_INDENT_INC, ID_WP_LINESPACING, ID_WP_JUSTIFY,
+    ID_WP_REDO = 205, ID_WP_SELECTALL = 432,
     ID_WP_FONT_COMBO = 501, ID_WP_SIZE_COMBO, ID_WP_ZOOM_SLIDER,
     ID_WP_ERA_2000 = 600, ID_WP_ERA_XP, ID_WP_ERA_VISTA, ID_WP_ERA_7, ID_WP_ERA_8, ID_WP_ERA_10,
     ID_WP_ZOOM_IN = 650, ID_WP_ZOOM_OUT, ID_WP_ZOOM_100,
@@ -32,6 +35,10 @@ static HWND g_hwndMain, g_hwndRebar, g_hwndStdBar, g_hwndFmtBar, g_hwndFontCombo
 static HFONT g_hUiFont;
 static HBRUSH g_hDeskBrush;
 static HIMAGELIST g_hStdIml;
+static HWND g_hwndScroll;          // page view's scroll bar, at the window edge
+static RECT g_page{};              // the white sheet, in client coordinates (page view)
+static int g_deskTop = 0;
+static bool g_richHasOwnScroll = true;
 static std::wstring g_filePath;
 static bool g_dirty = false;
 static int g_zoomPct = 100;
@@ -71,10 +78,15 @@ void UpdateWordCount() {
     }
 }
 
+void ResizeWpLayout();
+
+bool PageView() { return g_era >= ShellEra::Win7; }
+
 void ApplyZoomPct(int pct) {
     g_zoomPct = std::clamp(pct, 50, 250);
     SendMessageW(g_hwndRich, EM_SETZOOM, static_cast<WPARAM>(g_zoomPct), 100);
     if (g_hwndZoom) SendMessageW(g_hwndZoom, TBM_SETPOS, TRUE, static_cast<LPARAM>(g_zoomPct));
+    ResizeWpLayout();
     UpdateWordCount();
 }
 
@@ -138,6 +150,45 @@ void ToggleBullets() {
     pf.dwMask = PFM_NUMBERING;
     SendMessageW(g_hwndRich, EM_GETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&pf));
     pf.wNumbering = (pf.wNumbering == PFN_BULLET) ? 0 : PFN_BULLET;
+    SendMessageW(g_hwndRich, EM_SETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&pf));
+}
+
+void ChangeIndent(LONG twips) {
+    PARAFORMAT2 pf{};
+    pf.cbSize = sizeof(pf);
+    SendMessageW(g_hwndRich, EM_GETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&pf));
+    LONG start = std::max<LONG>(0, pf.dxStartIndent + twips);
+    pf.dwMask = PFM_STARTINDENT;
+    pf.dxStartIndent = start;
+    SendMessageW(g_hwndRich, EM_SETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&pf));
+    Ruler::Sync();
+}
+
+void LineSpacingMenu() {
+    PARAFORMAT2 pf{};
+    pf.cbSize = sizeof(pf);
+    SendMessageW(g_hwndRich, EM_GETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&pf));
+    const LONG spacing[] = { 20, 23, 30, 40 };   // twentieths of a line
+    const wchar_t* names[] = { L"1.0", L"1.15", L"1.5", L"2.0" };
+    HMENU menu = CreatePopupMenu();
+    for (int i = 0; i < 4; ++i)
+        AppendMenuW(menu, MF_STRING | (pf.bLineSpacingRule == 5 && pf.dyLineSpacing == spacing[i] ? MF_CHECKED : 0), i + 1, names[i]);
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING | (pf.dySpaceAfter ? MF_CHECKED : 0), 10, L"Add 10pt space after paragraphs");
+    POINT pt{};
+    GetCursorPos(&pt);
+    int pick = TrackPopupMenu(menu, TPM_RETURNCMD, pt.x, pt.y, 0, g_hwndMain, nullptr);
+    DestroyMenu(menu);
+    if (pick >= 1 && pick <= 4) {
+        pf.dwMask = PFM_LINESPACING;
+        pf.bLineSpacingRule = 5;
+        pf.dyLineSpacing = spacing[pick - 1];
+    } else if (pick == 10) {
+        pf.dwMask = PFM_SPACEAFTER;
+        pf.dySpaceAfter = pf.dySpaceAfter ? 0 : 200;
+    } else {
+        return;
+    }
     SendMessageW(g_hwndRich, EM_SETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&pf));
 }
 
@@ -230,56 +281,164 @@ HIMAGELIST CreateWriterToolbarImageList() {
     return himl;
 }
 
-LRESULT CALLBACK RulerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (msg == WM_PAINT) {
-        PAINTSTRUCT ps{};
-        HDC hdc = BeginPaint(hwnd, &ps);
-        RECT rc{};
-        GetClientRect(hwnd, &rc);
-        FillRect(hdc, &rc, g_hDeskBrush ? g_hDeskBrush : reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1));
+// ---- default formatting ------------------------------------------------------
 
-                RECT paper = { 4, 3, rc.right - 4, rc.bottom - 3 };
-        FillRect(hdc, &paper, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
-        if (g_era >= ShellEra::Win7) {
-            HPEN hRim = CreatePen(PS_SOLID, 1, RGB(172, 185, 204));
-            HGDIOBJ op = SelectObject(hdc, hRim);
-            SelectObject(hdc, GetStockObject(NULL_BRUSH));
-            Rectangle(hdc, paper.left, paper.top, paper.right, paper.bottom);
-            SelectObject(hdc, op);
-            DeleteObject(hRim);
-        } else {
-            DrawEdge(hdc, &paper, EDGE_SUNKEN, BF_RECT);
-        }
+const wchar_t* DefaultFace() { return g_era <= ShellEra::WinXP ? L"Times New Roman" : L"Calibri"; }
 
-        HPEN hPen = CreatePen(PS_SOLID, 1, RGB(95, 105, 120));
-        HGDIOBJ oldPen = SelectObject(hdc, hPen);
-        HGDIOBJ oldFont = SelectObject(hdc, g_hUiFont ? g_hUiFont : GetStockObject(DEFAULT_GUI_FONT));
-        SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, RGB(60, 70, 85));
+// An empty RichEdit otherwise inherits the bold "System" font, so spell out every attribute.
+void SetDefaultFormat() {
+    CHARFORMAT2W cf{};
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_FACE | CFM_SIZE | CFM_CHARSET | CFM_WEIGHT | CFM_BOLD | CFM_ITALIC |
+                CFM_UNDERLINE | CFM_STRIKEOUT | CFM_COLOR;
+    cf.dwEffects = CFE_AUTOCOLOR;
+    cf.yHeight = (g_era <= ShellEra::WinXP ? 10 : 11) * 20;
+    cf.bCharSet = DEFAULT_CHARSET;
+    cf.wWeight = FW_NORMAL;
+    wcscpy_s(cf.szFaceName, DefaultFace());
+    SendMessageW(g_hwndRich, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&cf));
+    if (GetWindowTextLengthW(g_hwndRich) == 0) {
+        SendMessageW(g_hwndRich, EM_SETCHARFORMAT, SCF_ALL, reinterpret_cast<LPARAM>(&cf));
+        // Windows 7 WordPad's paragraph defaults: 1.15 lines, 10 pt after
+        PARAFORMAT2 pf{};
+        pf.cbSize = sizeof(pf);
+        pf.dwMask = PFM_LINESPACING | PFM_SPACEAFTER;
+        pf.bLineSpacingRule = g_era >= ShellEra::Win7 ? 5 : 0;
+        pf.dyLineSpacing = g_era >= ShellEra::Win7 ? 23 : 0;
+        pf.dySpaceAfter = g_era >= ShellEra::Win7 ? 200 : 0;
+        SendMessageW(g_hwndRich, EM_SETPARAFORMAT, 0, reinterpret_cast<LPARAM>(&pf));
+        SendMessageW(g_hwndRich, EM_EMPTYUNDOBUFFER, 0, 0);
+        SendMessageW(g_hwndRich, EM_SETMODIFY, FALSE, 0);
+    }
+}
 
-        int dpiX = GetDeviceCaps(hdc, LOGPIXELSX);
-        int eighth = std::max<int>(6, dpiX / 8);
-        int tick = 0;
-        for (int x = paper.left + 8; x < paper.right - 8; x += eighth, ++tick) {
-            if (tick % 8 == 0 && tick > 0) {
-                wchar_t num[8];
-                wsprintfW(num, L"%d", tick / 8);
-                TextOutW(hdc, x - 3, 4, num, lstrlenW(num));
-            }
-            else {
-                int h = (tick % 4 == 0) ? 7 : 4;
-                int midY = (paper.top + paper.bottom) / 2;
-                MoveToEx(hdc, x, midY - h / 2, nullptr);
-                LineTo(hdc, x, midY + h / 2);
-            }
-        }
-        SelectObject(hdc, oldFont);
-        SelectObject(hdc, oldPen);
-        DeleteObject(hPen);
-        EndPaint(hwnd, &ps);
+void NewDocument() {
+    SetWindowTextW(g_hwndRich, L"");
+    SetDefaultFormat();
+    g_filePath.clear();
+    g_dirty = false;
+    UpdateWpTitle();
+    UpdateWordCount();
+    g_nativeRibbon.RefreshFont();
+    Ruler::Sync();
+}
+
+// ---- page view scrolling -----------------------------------------------------
+
+int ContentHeight() {
+    POINT scroll{}, end{};
+    SendMessageW(g_hwndRich, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scroll));
+    GETTEXTLENGTHEX gtl{ GTL_NUMCHARS | GTL_PRECISE, 1200 };
+    LRESULT n = SendMessageW(g_hwndRich, EM_GETTEXTLENGTHEX, reinterpret_cast<WPARAM>(&gtl), 0);
+    SendMessageW(g_hwndRich, EM_POSFROMCHAR, reinterpret_cast<WPARAM>(&end), n);
+    return end.y + scroll.y + MulDiv(32, g_zoomPct, 100);
+}
+
+void UpdatePageScroll() {
+    if (!g_hwndScroll || !g_hwndRich || !PageView()) return;
+    RECT rc{};
+    GetClientRect(g_hwndRich, &rc);
+    POINT scroll{};
+    SendMessageW(g_hwndRich, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&scroll));
+    int total = ContentHeight();
+    bool need = scroll.y > 0 || total > rc.bottom;
+    if (need) {
+        SCROLLINFO si{ sizeof(si), SIF_RANGE | SIF_PAGE | SIF_POS, 0, std::max<int>(total, scroll.y + rc.bottom) - 1,
+                       static_cast<UINT>(rc.bottom), static_cast<int>(scroll.y), 0 };
+        SetScrollInfo(g_hwndScroll, SB_CTL, &si, TRUE);
+    }
+    if (need != (IsWindowVisible(g_hwndScroll) != 0)) ShowWindow(g_hwndScroll, need ? SW_SHOWNA : SW_HIDE);
+}
+
+void ScrollPageTo(int y) {
+    RECT rc{};
+    GetClientRect(g_hwndRich, &rc);
+    POINT pt{};
+    SendMessageW(g_hwndRich, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&pt));
+    pt.y = std::clamp<int>(y, 0, std::max<int>(0, ContentHeight() - rc.bottom));
+    SendMessageW(g_hwndRich, EM_SETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&pt));
+    UpdatePageScroll();
+}
+
+LRESULT CALLBACK RichSubclass(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_MOUSEWHEEL && PageView() && !(LOWORD(wParam) & MK_CONTROL)) {
+        POINT pt{};
+        SendMessageW(hwnd, EM_GETSCROLLPOS, 0, reinterpret_cast<LPARAM>(&pt));
+        ScrollPageTo(pt.y - MulDiv(GET_WHEEL_DELTA_WPARAM(wParam), 60, WHEEL_DELTA));
         return 0;
     }
-    return DefWindowProcW(hwnd, msg, wParam, lParam);
+    LRESULT r = DefSubclassProc(hwnd, msg, wParam, lParam);
+    if (msg == WM_PAINT) UpdatePageScroll();
+    return r;
+}
+
+// The zoom slider lives inside the status bar, which would otherwise swallow its messages
+LRESULT CALLBACK StatusSubclass(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_HSCROLL) return SendMessageW(GetParent(hwnd), msg, wParam, lParam);
+    return DefSubclassProc(hwnd, msg, wParam, lParam);
+}
+
+void CreateRichEdit(bool ownScrollBar) {
+    g_richHasOwnScroll = ownScrollBar;
+    g_hwndRich = CreateWindowExW(0, MSFTEDIT_CLASS, L"",
+        WS_CHILD | WS_VISIBLE | (ownScrollBar ? WS_VSCROLL : 0) |
+        ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | ES_NOHIDESEL,
+        0, 0, 100, 100, g_hwndMain, reinterpret_cast<HMENU>(5), GetModuleHandleW(nullptr), nullptr);
+    SetWindowSubclass(g_hwndRich, RichSubclass, 1, 0);
+    SendMessageW(g_hwndRich, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE);
+    SendMessageW(g_hwndRich, EM_EXLIMITTEXT, 0, 0x7FFFFFFE);
+}
+
+// RichEdit fixes its scroll bars at creation, so switching between the page view and the
+// classic full-width view means a new control with the same document.
+void RecreateRichEdit(bool ownScrollBar) {
+    std::string rtf;
+    EDITSTREAM out{ reinterpret_cast<DWORD_PTR>(&rtf), 0,
+        [](DWORD_PTR c, LPBYTE buf, LONG cb, LONG* pcb) -> DWORD {
+            reinterpret_cast<std::string*>(c)->append(reinterpret_cast<char*>(buf), cb);
+            *pcb = cb;
+            return 0;
+        } };
+    bool empty = GetWindowTextLengthW(g_hwndRich) == 0;
+    bool wasDirty = g_dirty;
+    if (!empty) SendMessageW(g_hwndRich, EM_STREAMOUT, SF_RTF, reinterpret_cast<LPARAM>(&out));
+    DestroyWindow(g_hwndRich);
+    CreateRichEdit(ownScrollBar);
+    if (!empty) {
+        SETTEXTEX st{ ST_DEFAULT, CP_ACP };
+        SendMessageW(g_hwndRich, EM_SETTEXTEX, reinterpret_cast<WPARAM>(&st), reinterpret_cast<LPARAM>(rtf.c_str()));
+    }
+    g_dirty = wasDirty;
+    g_nativeRibbon.hwndRich = g_hwndRich;
+    SendMessageW(g_hwndRich, EM_SETZOOM, static_cast<WPARAM>(g_zoomPct), 100);
+    SetFocus(g_hwndRich);
+}
+
+// Desk behind the sheet, and the sheet itself
+void PaintDesk(HDC hdc) {
+    RECT rc{};
+    GetClientRect(g_hwndMain, &rc);
+    if (!PageView()) {
+        FillRect(hdc, &rc, g_hDeskBrush);
+        return;
+    }
+    int h = std::max<int>(1, rc.bottom - g_deskTop);
+    for (int y = g_deskTop; y < rc.bottom; y += 4) {
+        RECT band{ 0, y, rc.right, y + 4 };
+        HBRUSH br = CreateSolidBrush(Ruler::DeskColor(g_era, (y - g_deskTop) * 100 / h));
+        FillRect(hdc, &band, br);
+        DeleteObject(br);
+    }
+    // soft drop shadow down both sides and along the top
+    for (int i = 4; i >= 1; --i) {
+        int shade = 100 - (5 - i) * 5;
+        COLORREF base = Ruler::DeskColor(g_era, 30);
+        HBRUSH br = CreateSolidBrush(RGB(GetRValue(base) * shade / 100, GetGValue(base) * shade / 100, GetBValue(base) * shade / 100));
+        RECT sh{ g_page.left - i, g_page.top - i / 2, g_page.right + i, g_page.bottom };
+        FillRect(hdc, &sh, br);
+        DeleteObject(br);
+    }
+    FillRect(hdc, &g_page, reinterpret_cast<HBRUSH>(GetStockObject(WHITE_BRUSH)));
 }
 
 void ResizeWpLayout() {
@@ -331,18 +490,45 @@ void ResizeWpLayout() {
         ShowWindow(g_hwndZoom, SW_HIDE);
     }
 
-    if (g_era >= ShellEra::Win7 && clientW > 780) {
-        int pageW = std::min<int>(820, clientW - 64);
-        int leftX = (clientW - pageW) / 2;
-        MoveWindow(g_hwndRuler, leftX, topH + 8, pageW, rulerH, TRUE);
-        MoveWindow(g_hwndRich, leftX, topH + 8 + rulerH, pageW, clientH - topH - botH - rulerH - 16, TRUE);
+    HDC dc = GetDC(g_hwndMain);
+    int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+    ReleaseDC(g_hwndMain, dc);
+
+    if (PageView()) {
+        // A US Letter sheet with 1.25" side margins, scaled with the zoom
+        int inch = MulDiv(dpi, g_zoomPct, 100);
+        int pageW = inch * 17 / 2, margin = inch * 5 / 4;
+        int sbW = GetSystemMetrics(SM_CXVSCROLL);
+        int viewW = clientW - sbW;
+        int pageX = std::max<int>(8, (viewW - pageW) / 2);
+        int textW = std::max<int>(inch, std::min<int>(pageW - 2 * margin, viewW - pageX - margin));
+        int rulerY = topH + 4;
+        int pageY = rulerY + rulerH + 3;
+        int textY = pageY + MulDiv(12, g_zoomPct, 100);
+
+        g_deskTop = topH;
+        g_page = { pageX, pageY, std::min<int>(pageX + pageW, viewW - 4), clientH - botH };
+        MoveWindow(g_hwndRuler, 0, rulerY, clientW, rulerH, TRUE);
+        Ruler::SetGeometry(true, pageX, g_page.right - pageX, pageX + margin, textW, inch);
+        MoveWindow(g_hwndRich, pageX + margin, textY, textW, std::max<int>(0, clientH - botH - textY), TRUE);
+        MoveWindow(g_hwndScroll, clientW - sbW, topH, sbW, std::max<int>(0, clientH - botH - topH), TRUE);
     }
     else {
+        g_deskTop = topH;
+        int richY = topH + rulerH;
         MoveWindow(g_hwndRuler, 0, topH, clientW, rulerH, TRUE);
-        MoveWindow(g_hwndRich, 0, topH + rulerH, clientW, clientH - topH - botH - rulerH, TRUE);
+        MoveWindow(g_hwndRich, 0, richY, clientW, clientH - richY - botH, TRUE);
+        ShowWindow(g_hwndScroll, SW_HIDE);
+        RECT inner{};
+        GetClientRect(g_hwndRich, &inner);
+        POINT origin{ 0, 0 };
+        MapWindowPoints(g_hwndRich, g_hwndMain, &origin, 1);
+        int textX = origin.x + 1;
+        Ruler::SetGeometry(false, 0, clientW, textX, std::max<int>(100, inner.right - 2), MulDiv(dpi, g_zoomPct, 100));
     }
     InvalidateRect(g_hwndMain, nullptr, TRUE);
-    InvalidateRect(g_hwndRuler, nullptr, TRUE);
+    InvalidateRect(g_hwndRich, nullptr, TRUE);
+    UpdatePageScroll();
 }
 
 void ApplyWpEra(ShellEra newEra) {
@@ -352,9 +538,15 @@ void ApplyWpEra(ShellEra newEra) {
     else if (g_era >= ShellEra::Win8) g_hDeskBrush = CreateSolidBrush(RGB(240, 240, 240));
     else g_hDeskBrush = CreateSolidBrush(GetSysColor(COLOR_BTNFACE));
 
-    const wchar_t* defaultFont = (g_era <= ShellEra::WinXP) ? L"Times New Roman" : L"Calibri";
-    SendMessageW(g_hwndFontCombo, CB_SELECTSTRING, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(defaultFont));
-    ApplyFontName(defaultFont);
+    if (g_richHasOwnScroll == PageView()) RecreateRichEdit(!PageView());
+    LONG_PTR ex = GetWindowLongPtrW(g_hwndRich, GWL_EXSTYLE);
+    ex = PageView() ? (ex & ~WS_EX_CLIENTEDGE) : (ex | WS_EX_CLIENTEDGE);
+    SetWindowLongPtrW(g_hwndRich, GWL_EXSTYLE, ex);
+    SetWindowPos(g_hwndRich, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    Ruler::era = g_era;
+
+    SendMessageW(g_hwndFontCombo, CB_SELECTSTRING, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(DefaultFace()));
+    if (GetWindowTextLengthW(g_hwndRich) == 0) SetDefaultFormat();
 
     if (g_era >= ShellEra::Win7) {
         SetMenu(g_hwndMain, nullptr);
@@ -424,13 +616,31 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
     case WM_ERASEBKGND: {
         if (g_hDeskBrush) {
-            RECT rc{};
-            GetClientRect(hwnd, &rc);
-            FillRect(reinterpret_cast<HDC>(wParam), &rc, g_hDeskBrush);
+            PaintDesk(reinterpret_cast<HDC>(wParam));
             return 1;
         }
         break;
     }
+    case WM_VSCROLL: {
+        if (reinterpret_cast<HWND>(lParam) == g_hwndScroll) {
+            SCROLLINFO si{ sizeof(si), SIF_ALL };
+            GetScrollInfo(g_hwndScroll, SB_CTL, &si);
+            int y = si.nPos;
+            switch (LOWORD(wParam)) {
+            case SB_LINEUP: y -= 20; break;
+            case SB_LINEDOWN: y += 20; break;
+            case SB_PAGEUP: y -= static_cast<int>(si.nPage); break;
+            case SB_PAGEDOWN: y += static_cast<int>(si.nPage); break;
+            case SB_THUMBTRACK:
+            case SB_THUMBPOSITION: y = si.nTrackPos; break;
+            }
+            ScrollPageTo(y);
+            return 0;
+        }
+        break;
+    }
+    case WM_MOUSEWHEEL:
+        return SendMessageW(g_hwndRich, msg, wParam, lParam);
     case WM_HSCROLL: {
         if (reinterpret_cast<HWND>(lParam) == g_hwndZoom) {
             int pos = static_cast<int>(SendMessageW(g_hwndZoom, TBM_GETPOS, 0, 0));
@@ -533,19 +743,13 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_ribbon.Create(hwnd, GetModuleHandleW(nullptr), g_era, g_hwndFontCombo, g_hwndSizeCombo);
         }
 
-        g_hwndRuler = CreateWindowExW(0, L"PrismRulerClass", nullptr, WS_CHILD | WS_VISIBLE,
+        g_hwndRuler = CreateWindowExW(0, Ruler::ClassName, nullptr, WS_CHILD | WS_VISIBLE,
             0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(4), GetModuleHandleW(nullptr), nullptr);
-        g_hwndRich = CreateWindowExW(WS_EX_CLIENTEDGE, MSFTEDIT_CLASS, L"",
-            WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
-            0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(5), GetModuleHandleW(nullptr), nullptr);
-        SendMessageW(g_hwndRich, EM_SETEVENTMASK, 0, ENM_CHANGE | ENM_SELCHANGE);
-
-        CHARFORMAT2W cf{};
-        cf.cbSize = sizeof(cf);
-        cf.dwMask = CFM_FACE | CFM_SIZE;
-        cf.yHeight = 220;
-        wcscpy_s(cf.szFaceName, L"Calibri");
-        SendMessageW(g_hwndRich, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&cf));
+        Ruler::era = g_era;
+        CreateRichEdit(!PageView());
+        g_hwndScroll = CreateWindowExW(0, L"SCROLLBAR", nullptr, WS_CHILD | SBS_VERT,
+            0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(7), GetModuleHandleW(nullptr), nullptr);
+        SetDefaultFormat();
 
         // The edit control did not exist yet when the ribbon was initialized
         g_nativeRibbon.hwndRich = g_hwndRich;
@@ -554,6 +758,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         g_hwndStatus = CreateWindowExW(0, STATUSCLASSNAMEW, nullptr,
             WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
             0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(6), GetModuleHandleW(nullptr), nullptr);
+        SetWindowSubclass(g_hwndStatus, StatusSubclass, 1, 0);
         g_hwndZoom = CreateWindowExW(0, TRACKBAR_CLASSW, nullptr,
             WS_CHILD | TBS_HORZ | TBS_NOTICKS,
             0, 0, 120, 18, g_hwndStatus, reinterpret_cast<HMENU>(ID_WP_ZOOM_SLIDER), GetModuleHandleW(nullptr), nullptr);
@@ -572,7 +777,11 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_NOTIFY: {
         auto* hdr = reinterpret_cast<NMHDR*>(lParam);
-        if (hdr->hwndFrom == g_hwndRich && hdr->code == EN_SELCHANGE) g_nativeRibbon.RefreshFont();
+        if (hdr->hwndFrom == g_hwndRich && hdr->code == EN_SELCHANGE) {
+            g_nativeRibbon.RefreshFont();
+            Ruler::Sync();
+            UpdatePageScroll();
+        }
         break;
     }
     case WM_COMMAND: {
@@ -581,6 +790,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         if (code == EN_CHANGE && reinterpret_cast<HWND>(lParam) == g_hwndRich) {
             if (!g_dirty) { g_dirty = true; UpdateWpTitle(); }
             UpdateWordCount();
+            UpdatePageScroll();
             return 0;
         }
         if (id == ID_WP_FONT_COMBO && code == CBN_SELCHANGE) {
@@ -610,13 +820,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case ID_WP_ZOOM_IN: ApplyZoomPct(g_zoomPct + 20); break;
         case ID_WP_ZOOM_OUT: ApplyZoomPct(g_zoomPct - 20); break;
         case ID_WP_ZOOM_100: ApplyZoomPct(100); break;
-        case ID_WP_NEW:
-            SetWindowTextW(g_hwndRich, L"");
-            g_filePath.clear();
-            g_dirty = false;
-            UpdateWpTitle();
-            UpdateWordCount();
-            break;
+        case ID_WP_NEW: NewDocument(); break;
         case ID_WP_OPEN: {
             wchar_t file[MAX_PATH] = {};
             OPENFILENAMEW ofn{};
@@ -644,6 +848,12 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         case ID_WP_ALIGN_C: SetParaAlign(PFA_CENTER); break;
         case ID_WP_ALIGN_R: SetParaAlign(PFA_RIGHT); break;
         case ID_WP_BULLET: ToggleBullets(); break;
+        case ID_WP_REDO: SendMessageW(g_hwndRich, EM_REDO, 0, 0); break;
+        case ID_WP_INDENT_DEC: ChangeIndent(-720); break;
+        case ID_WP_INDENT_INC: ChangeIndent(720); break;
+        case ID_WP_LINESPACING: LineSpacingMenu(); break;
+        case ID_WP_JUSTIFY: SetParaAlign(PFA_JUSTIFY); break;
+        case ID_WP_SELECTALL: SendMessageW(g_hwndRich, EM_SETSEL, 0, -1); break;
         case ID_WP_ABOUT: {
             std::wstring msgText = L"Writer++\nActive Shell Era: ";
             msgText += EraName(g_era);
@@ -673,18 +883,15 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     HMODULE hRichEdit = LoadLibraryW(L"msftedit.dll");
     g_era = DetectShellEra();
 
-    WNDCLASSEXW rwc{ sizeof(rwc) };
-    rwc.lpfnWndProc = RulerWndProc;
-    rwc.hInstance = hInst;
-    rwc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    rwc.lpszClassName = L"PrismRulerClass";
-    RegisterClassExW(&rwc);
+    Ruler::Register(hInst, &g_hwndRich);
 
     WNDCLASSEXW wc{ sizeof(wc) };
     wc.lpfnWndProc = WpWndProc;
     wc.hInstance = hInst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+    wc.hIcon = LoadIconW(hInst, MAKEINTRESOURCEW(1));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
     wc.lpszClassName = L"PrismWordPadClass";
     RegisterClassExW(&wc);
 

@@ -1,3 +1,16 @@
 #include <windows.h>
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "common/app.manifest"
+
+// Built once per program: -DPRISM_WORDPAD or -DPRISM_NOTEPAD
+#ifdef PRISM_WORDPAD
+1 ICON "res/writer.ico"
+200 BITMAP "res/linespacing16.bmp"
+201 BITMAP "res/linespacing32.bmp"
+202 BITMAP "res/exit16.bmp"
+203 BITMAP "res/exit32.bmp"
+204 BITMAP "res/about16.bmp"
+205 BITMAP "res/about32.bmp"
 #include "wordpad/writer_ribbon.rc"
+#else
+1 ICON "res/notepad.ico"
+#endif

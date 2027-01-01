@@ -26,14 +26,29 @@ static const IID IID_PrismIUIImage = { 0x23c8c838, 0x4de6, 0x436b, { 0xab, 0x01,
 static const PROPERTYKEY PKEY_SmallImage = { { 0x00000009, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
 static const PROPERTYKEY PKEY_LargeImage = { { 0x00000007, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
 
-static const PROPERTYKEY PKEY_FontProperties = { { 0x00000300, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontFamily     = { { 0x00000301, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 8 };
-static const PROPERTYKEY PKEY_FontSize       = { { 0x00000302, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 5 };
-static const PROPERTYKEY PKEY_FontBold       = { { 0x00000303, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontItalic     = { { 0x00000304, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontUnderline  = { { 0x00000305, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontStrike     = { { 0x00000306, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontFgColor    = { { 0x00000308, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+// Same values as the SDK's UIRibbonPropertyKeys: { {number, 0x7363, 0x696e, ...}, VARTYPE }.
+// The number is decimal (300, not 0x300).
+#define PRISM_UIKEY(name, vartype, number) \
+    static const PROPERTYKEY name = { { number, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, vartype }
+PRISM_UIKEY(PKEY_FontProperties, VT_UNKNOWN, 300);
+PRISM_UIKEY(PKEY_FontFamily,     VT_LPWSTR,  301);
+PRISM_UIKEY(PKEY_FontSize,       VT_DECIMAL, 302);
+PRISM_UIKEY(PKEY_FontBold,       VT_UI4,     303);
+PRISM_UIKEY(PKEY_FontItalic,     VT_UI4,     304);
+PRISM_UIKEY(PKEY_FontUnderline,  VT_UI4,     305);
+PRISM_UIKEY(PKEY_FontStrike,     VT_UI4,     306);
+PRISM_UIKEY(PKEY_FontVertical,   VT_UI4,     307);
+PRISM_UIKEY(PKEY_FontFgColor,    VT_UI4,     308);
+PRISM_UIKEY(PKEY_FontBgColor,    VT_UI4,     309);
+PRISM_UIKEY(PKEY_FontFgType,     VT_UI4,     310);
+PRISM_UIKEY(PKEY_FontBgType,     VT_UI4,     311);
+
+static const IID IID_PrismIUISimplePropertySet = { 0xc205bb48, 0x5b1c, 0x4219, { 0xa1, 0x06, 0x15, 0xbd, 0x0a, 0x5f, 0x24, 0xe2 } };
+static const PROPERTYKEY PKEY_FontChanged = { { 312, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, VT_UNKNOWN };
+
+struct IPrismUISimplePropertySet : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE GetValue(REFPROPERTYKEY key, PROPVARIANT* value) = 0;
+};
 
 struct IPrismIUIImage : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE GetBitmap(HBITMAP* bitmap) = 0;
@@ -286,12 +301,37 @@ public:
         readTri(PKEY_FontUnderline, CFM_UNDERLINE, CFE_UNDERLINE);
         readTri(PKEY_FontStrike, CFM_STRIKEOUT, CFE_STRIKEOUT);
 
-        PropVariantInit(&pv);
-        if (SUCCEEDED(store->GetValue(PKEY_FontFgColor, &pv)) && pv.vt == VT_UI4) {
-            cf.dwMask |= CFM_COLOR;
-            cf.crTextColor = static_cast<COLORREF>(pv.ulVal);
+        auto readUInt = [&](REFPROPERTYKEY key, ULONG& out) {
+            PROPVARIANT v; PropVariantInit(&v);
+            bool ok = SUCCEEDED(store->GetValue(key, &v)) && v.vt == VT_UI4;
+            if (ok) out = v.ulVal;
+            PropVariantClear(&v);
+            return ok;
+        };
+
+        ULONG val = 0, type = 0;
+        if (readUInt(PKEY_FontVertical, val) && val != 0) {   // 1 = none, 2 = superscript, 3 = subscript
+            cf.dwMask |= CFM_SUBSCRIPT;
+            if (val == 2) cf.dwEffects |= CFE_SUPERSCRIPT;
+            if (val == 3) cf.dwEffects |= CFE_SUBSCRIPT;
         }
-        PropVariantClear(&pv);
+        // Colour types: 0 = no colour, 1 = automatic, 2 = RGB
+        bool hasType = readUInt(PKEY_FontFgType, type);
+        if (hasType && type == 1) {
+            cf.dwMask |= CFM_COLOR;
+            cf.dwEffects |= CFE_AUTOCOLOR;
+        } else if (readUInt(PKEY_FontFgColor, val)) {
+            cf.dwMask |= CFM_COLOR;
+            cf.crTextColor = static_cast<COLORREF>(val);
+        }
+        hasType = readUInt(PKEY_FontBgType, type);
+        if (hasType && type != 2) {
+            cf.dwMask |= CFM_BACKCOLOR;
+            cf.dwEffects |= CFE_AUTOBACKCOLOR;
+        } else if (readUInt(PKEY_FontBgColor, val)) {
+            cf.dwMask |= CFM_BACKCOLOR;
+            cf.crBackColor = static_cast<COLORREF>(val);
+        }
 
         if (cf.dwMask != 0) {
             SendMessageW(hwndRich, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
@@ -299,11 +339,28 @@ public:
         }
     }
 
-    HRESULT STDMETHODCALLTYPE Execute(UINT32 commandId, UI_EXECUTIONVERB verb, const PROPERTYKEY* key, const PROPVARIANT* currentValue, void*) override {
+    HRESULT STDMETHODCALLTYPE Execute(UINT32 commandId, UI_EXECUTIONVERB verb, const PROPERTYKEY* key, const PROPVARIANT* currentValue, void* executionProps) override {
         if (commandId == 310 && key && *key == PKEY_FontProperties && currentValue && currentValue->vt == VT_UNKNOWN && currentValue->punkVal) {
             if (verb == UI_EXECUTIONVERB_EXECUTE || verb == UI_EXECUTIONVERB_PREVIEW) {
+                // Prefer the set of properties that actually changed, so that picking a size
+                // does not also flatten the faces and colours of a mixed selection.
                 IPropertyStore* store = nullptr;
-                if (SUCCEEDED(currentValue->punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store))) && store) {
+                if (executionProps) {
+                    IPrismUISimplePropertySet* props = nullptr;
+                    auto* unk = static_cast<IUnknown*>(executionProps);
+                    if (SUCCEEDED(unk->QueryInterface(IID_PrismIUISimplePropertySet, reinterpret_cast<void**>(&props))) && props) {
+                        PROPVARIANT changed; PropVariantInit(&changed);
+                        if (SUCCEEDED(props->GetValue(PKEY_FontChanged, &changed)) && changed.vt == VT_UNKNOWN && changed.punkVal) {
+                            changed.punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store));
+                        }
+                        PropVariantClear(&changed);
+                        props->Release();
+                    }
+                }
+                if (!store) {
+                    currentValue->punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store));
+                }
+                if (store) {
                     ApplyFontStore(store);
                     store->Release();
                 }
@@ -330,26 +387,28 @@ public:
                 CHARFORMAT2W cf{}; cf.cbSize = sizeof(cf);
                 SendMessageW(hwndRich, EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
                 PROPVARIANT pv;
-                if (cf.szFaceName[0]) {
-                    InitPropVariantFromString(cf.szFaceName, &pv);
-                    store->SetValue(PKEY_FontFamily, pv);
-                    PropVariantClear(&pv);
-                }
-                if (cf.yHeight > 0) {
-                    PropVariantInit(&pv); pv.vt = VT_DECIMAL;
-                    VarDecFromR8(static_cast<double>(cf.yHeight) / 20.0, &pv.decVal);
-                    store->SetValue(PKEY_FontSize, pv);
-                    PropVariantClear(&pv);
-                }
-                auto setTri = [&](REFPROPERTYKEY k, DWORD mask, DWORD eff) {
-                    PROPVARIANT v; PropVariantInit(&v); v.vt = VT_UI4;
-                    v.ulVal = (cf.dwMask & mask) ? ((cf.dwEffects & eff) ? 2 : 1) : 0;
+                InitPropVariantFromString((cf.dwMask & CFM_FACE) ? cf.szFaceName : L"", &pv);
+                store->SetValue(PKEY_FontFamily, pv);
+                PropVariantClear(&pv);
+
+                PropVariantInit(&pv);
+                VarDecFromR8((cf.dwMask & CFM_SIZE) ? cf.yHeight / 20.0 : 0.0, &pv.decVal);
+                pv.vt = VT_DECIMAL;   // set last: DECIMAL overlaps the vt field
+                store->SetValue(PKEY_FontSize, pv);
+
+                auto setUInt = [&](REFPROPERTYKEY k, ULONG value) {
+                    PROPVARIANT v; PropVariantInit(&v); v.vt = VT_UI4; v.ulVal = value;
                     store->SetValue(k, v);
+                };
+                auto setTri = [&](REFPROPERTYKEY k, DWORD mask, DWORD eff) {
+                    setUInt(k, (cf.dwMask & mask) ? ((cf.dwEffects & eff) ? 2 : 1) : 0);
                 };
                 setTri(PKEY_FontBold, CFM_BOLD, CFE_BOLD);
                 setTri(PKEY_FontItalic, CFM_ITALIC, CFE_ITALIC);
                 setTri(PKEY_FontUnderline, CFM_UNDERLINE, CFE_UNDERLINE);
                 setTri(PKEY_FontStrike, CFM_STRIKEOUT, CFE_STRIKEOUT);
+                setUInt(PKEY_FontVertical, !(cf.dwMask & CFM_SUBSCRIPT) ? 0 :
+                        (cf.dwEffects & CFE_SUPERSCRIPT) ? 2 : (cf.dwEffects & CFE_SUBSCRIPT) ? 3 : 1);
                 PropVariantInit(newValue);
                 newValue->vt = VT_UNKNOWN;
                 newValue->punkVal = store;
@@ -360,9 +419,15 @@ public:
         bool isLarge = (key == PKEY_LargeImage);
         bool isSmall = (key == PKEY_SmallImage);
         if (!isLarge && !isSmall) return E_NOTIMPL;
+        // Line spacing, Exit and About use our own artwork (IDB_PRISM_* in app.rc)
         HBITMAP hbmp = nullptr;
+        int ownId = commandId == 407 ? 200 : commandId == 106 ? 202 : commandId == 701 ? 204 : 0;
+        if (ownId) {
+            hbmp = static_cast<HBITMAP>(LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(ownId + (isLarge ? 1 : 0)),
+                                                   IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
+        }
         int baseId = MapCmdToWordPadBmpBase(commandId);
-        if (hWordPadRes && baseId != 0) {
+        if (!hbmp && hWordPadRes && baseId != 0) {
             int resId = baseId + (isLarge ? 3 : 0);
             hbmp = static_cast<HBITMAP>(LoadImageW(hWordPadRes, MAKEINTRESOURCEW(resId), IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION));
         }
