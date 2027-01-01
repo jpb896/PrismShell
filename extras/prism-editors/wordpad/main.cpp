@@ -9,23 +9,25 @@
 #include <vector>
 #include "../common/os_era.h"
 #include "../common/file_io.h"
-#include "../common/shell_icons.h"
 
 enum WpCmd {
     ID_WP_NEW = 101, ID_WP_OPEN, ID_WP_SAVE, ID_WP_SAVEAS, ID_WP_PRINT, ID_WP_EXIT,
     ID_WP_UNDO = 201, ID_WP_CUT, ID_WP_COPY, ID_WP_PASTE,
     ID_WP_BOLD = 301, ID_WP_ITALIC, ID_WP_UNDERLINE, ID_WP_COLOR,
     ID_WP_ALIGN_L = 401, ID_WP_ALIGN_C, ID_WP_ALIGN_R, ID_WP_BULLET,
-    ID_WP_FONT_COMBO = 501, ID_WP_SIZE_COMBO,
+    ID_WP_FONT_COMBO = 501, ID_WP_SIZE_COMBO, ID_WP_ZOOM_SLIDER,
     ID_WP_ERA_2000 = 600, ID_WP_ERA_XP, ID_WP_ERA_VISTA, ID_WP_ERA_7, ID_WP_ERA_8, ID_WP_ERA_10,
     ID_WP_ABOUT = 701
 };
 
 static ShellEra g_era;
-static HWND g_hwndMain, g_hwndRebar, g_hwndStdBar, g_hwndFmtBar, g_hwndFontCombo, g_hwndSizeCombo, g_hwndRuler, g_hwndRich, g_hwndStatus;
+static HWND g_hwndMain, g_hwndRebar, g_hwndStdBar, g_hwndFmtBar, g_hwndFontCombo, g_hwndSizeCombo, g_hwndRuler, g_hwndRich, g_hwndStatus, g_hwndZoom;
 static HFONT g_hUiFont;
+static HBRUSH g_hDeskBrush;
+static HIMAGELIST g_hStdIml;
 static std::wstring g_filePath;
 static bool g_dirty = false;
+static int g_zoomPct = 100;
 static COLORREF g_curColor = RGB(0, 0, 0);
 static COLORREF g_customColors[16] = {};
 
@@ -54,6 +56,19 @@ void UpdateWordCount() {
     wchar_t buf[160];
     wsprintfW(buf, L"  Words: %d   |   Characters: %d   |   Era: %s", words, len, EraName(g_era));
     SendMessageW(g_hwndStatus, SB_SETTEXTW, 0, reinterpret_cast<LPARAM>(buf));
+
+    if (g_era >= ShellEra::Win7) {
+        wchar_t zbuf[32];
+        wsprintfW(zbuf, L"  %d%%", g_zoomPct);
+        SendMessageW(g_hwndStatus, SB_SETTEXTW, 1, reinterpret_cast<LPARAM>(zbuf));
+    }
+}
+
+void ApplyZoomPct(int pct) {
+    g_zoomPct = std::clamp(pct, 50, 250);
+    SendMessageW(g_hwndRich, EM_SETZOOM, static_cast<WPARAM>(g_zoomPct), 100);
+    if (g_hwndZoom) SendMessageW(g_hwndZoom, TBM_SETPOS, TRUE, static_cast<LPARAM>(g_zoomPct));
+    UpdateWordCount();
 }
 
 void ToggleCharFormat(DWORD mask, DWORD effect) {
@@ -121,14 +136,14 @@ void ToggleBullets() {
 
 DWORD CALLBACK StreamInCb(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb, LONG* pcb) {
     DWORD read = 0;
-    BOOL ok = ReadFile(reinterpret_cast<HANDLE>(dwCookie), pbBuff, cb, &read, nullptr);
+    BOOL ok = ReadFile(reinterpret_cast<HANDLE>(dwCookie), pbBuff, static_cast<DWORD>(cb), &read, nullptr);
     *pcb = static_cast<LONG>(read);
     return ok ? 0 : 1;
 }
 
 DWORD CALLBACK StreamOutCb(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb, LONG* pcb) {
     DWORD written = 0;
-    BOOL ok = WriteFile(reinterpret_cast<HANDLE>(dwCookie), pbBuff, cb, &written, nullptr);
+    BOOL ok = WriteFile(reinterpret_cast<HANDLE>(dwCookie), pbBuff, static_cast<DWORD>(cb), &written, nullptr);
     *pcb = static_cast<LONG>(written);
     return ok ? 0 : 1;
 }
@@ -177,23 +192,53 @@ void SaveRichFile(bool saveAs) {
     }
 }
 
+HIMAGELIST CreateWriterToolbarImageList() {
+    HIMAGELIST himl = ImageList_Create(16, 16, ILC_COLOR32 | ILC_MASK, 5, 1);
+    if (!himl) return nullptr;
+    const COLORREF colors[5] = {
+        RGB(70, 130, 180),
+        RGB(218, 165, 32),
+        RGB(46, 139, 87),
+        RGB(100, 100, 110),
+        RGB(120, 90, 180)
+    };
+    HDC hdcScreen = GetDC(nullptr);
+    for (int i = 0; i < 5; ++i) {
+        HDC hdcMem = CreateCompatibleDC(hdcScreen);
+        HBITMAP hbm = CreateCompatibleBitmap(hdcScreen, 16, 16);
+        HBITMAP hbmMask = CreateBitmap(16, 16, 1, 1, nullptr);
+        HGDIOBJ oldBm = SelectObject(hdcMem, hbm);
+        RECT r{ 0, 0, 16, 16 };
+        HBRUSH br = CreateSolidBrush(colors[i]);
+        FillRect(hdcMem, &r, br);
+        DeleteObject(br);
+        SelectObject(hdcMem, oldBm);
+        DeleteDC(hdcMem);
+        ImageList_Add(himl, hbm, hbmMask);
+        DeleteObject(hbm);
+        DeleteObject(hbmMask);
+    }
+    ReleaseDC(nullptr, hdcScreen);
+    return himl;
+}
+
 LRESULT CALLBACK RulerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps{};
         HDC hdc = BeginPaint(hwnd, &ps);
         RECT rc{};
         GetClientRect(hwnd, &rc);
-        FillRect(hdc, &rc, reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1));
+        FillRect(hdc, &rc, g_hDeskBrush ? g_hDeskBrush : reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1));
 
-        RECT paper = { 8, 3, rc.right - 8, rc.bottom - 3 };
+        RECT paper = { 4, 2, rc.right - 4, rc.bottom - 2 };
         FillRect(hdc, &paper, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
         DrawEdge(hdc, &paper, EDGE_SUNKEN, BF_RECT);
 
-        HPEN hPen = CreatePen(PS_SOLID, 1, RGB(90, 90, 90));
+        HPEN hPen = CreatePen(PS_SOLID, 1, RGB(95, 105, 120));
         HGDIOBJ oldPen = SelectObject(hdc, hPen);
         HGDIOBJ oldFont = SelectObject(hdc, g_hUiFont ? g_hUiFont : GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(hdc, TRANSPARENT);
-        SetTextColor(hdc, RGB(60, 60, 60));
+        SetTextColor(hdc, RGB(60, 70, 85));
 
         int dpiX = GetDeviceCaps(hdc, LOGPIXELSX);
         int eighth = std::max<int>(6, dpiX / 8);
@@ -235,20 +280,39 @@ void ResizeWpLayout() {
     int botH = sr.bottom - sr.top;
     int rulerH = 24;
 
+    if (g_era >= ShellEra::Win7) {
+        int parts[3] = { clientW - 210, clientW - 150, -1 };
+        SendMessageW(g_hwndStatus, SB_SETPARTS, 3, reinterpret_cast<LPARAM>(parts));
+        RECT zrc{};
+        SendMessageW(g_hwndStatus, SB_GETRECT, 2, reinterpret_cast<LPARAM>(&zrc));
+        ShowWindow(g_hwndZoom, SW_SHOW);
+        MoveWindow(g_hwndZoom, zrc.left + 4, zrc.top + 2, (zrc.right - zrc.left) - 22, (zrc.bottom - zrc.top) - 4, TRUE);
+    } else {
+        int parts[1] = { -1 };
+        SendMessageW(g_hwndStatus, SB_SETPARTS, 1, reinterpret_cast<LPARAM>(parts));
+        ShowWindow(g_hwndZoom, SW_HIDE);
+    }
+
     if (g_era >= ShellEra::Win7 && clientW > 780) {
         int pageW = std::min<int>(820, clientW - 64);
         int leftX = (clientW - pageW) / 2;
-        MoveWindow(g_hwndRuler, leftX, topH + 6, pageW, rulerH, TRUE);
-        MoveWindow(g_hwndRich, leftX, topH + 6 + rulerH, pageW, clientH - topH - botH - rulerH - 14, TRUE);
+        MoveWindow(g_hwndRuler, leftX, topH + 8, pageW, rulerH, TRUE);
+        MoveWindow(g_hwndRich, leftX, topH + 8 + rulerH, pageW, clientH - topH - botH - rulerH - 16, TRUE);
     } else {
         MoveWindow(g_hwndRuler, 0, topH, clientW, rulerH, TRUE);
         MoveWindow(g_hwndRich, 0, topH + rulerH, clientW, clientH - topH - botH - rulerH, TRUE);
     }
+    InvalidateRect(g_hwndMain, nullptr, TRUE);
     InvalidateRect(g_hwndRuler, nullptr, TRUE);
 }
 
 void ApplyWpEra(ShellEra newEra) {
     g_era = newEra;
+    if (g_hDeskBrush) { DeleteObject(g_hDeskBrush); g_hDeskBrush = nullptr; }
+    if (g_era == ShellEra::Win7) g_hDeskBrush = CreateSolidBrush(RGB(214, 224, 236));
+    else if (g_era >= ShellEra::Win8) g_hDeskBrush = CreateSolidBrush(RGB(240, 240, 240));
+    else g_hDeskBrush = CreateSolidBrush(GetSysColor(COLOR_BTNFACE));
+
     const wchar_t* defaultFont = (g_era <= ShellEra::WinXP) ? L"Times New Roman" : L"Calibri";
     SendMessageW(g_hwndFontCombo, CB_SELECTSTRING, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(defaultFont));
     ApplyFontName(defaultFont);
@@ -312,6 +376,23 @@ HMENU BuildWpMenus() {
 
 LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+        case WM_ERASEBKGND: {
+            if (g_hDeskBrush) {
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                FillRect(reinterpret_cast<HDC>(wParam), &rc, g_hDeskBrush);
+                return 1;
+            }
+            break;
+        }
+        case WM_HSCROLL: {
+            if (reinterpret_cast<HWND>(lParam) == g_hwndZoom) {
+                int pos = static_cast<int>(SendMessageW(g_hwndZoom, TBM_GETPOS, 0, 0));
+                ApplyZoomPct(pos);
+                return 0;
+            }
+            break;
+        }
         case WM_CREATE: {
             g_hwndMain = hwnd;
             g_hUiFont = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
@@ -325,9 +406,8 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER,
                 0, 0, 0, 0, g_hwndRebar, reinterpret_cast<HMENU>(2), GetModuleHandleW(nullptr), nullptr);
             SendMessageW(g_hwndStdBar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
-            HIMAGELIST himl = CreateWriterToolbarImageList();
-            SendMessageW(g_hwndStdBar, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(himl));
-
+            g_hStdIml = CreateWriterToolbarImageList();
+            SendMessageW(g_hwndStdBar, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(g_hStdIml));
             TBBUTTON stdBtns[] = {
                 { 0, ID_WP_NEW,   TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
                 { 1, ID_WP_OPEN,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
@@ -376,9 +456,9 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             rbbi.fMask = RBBIM_STYLE | RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_SIZE;
             rbbi.fStyle = RBBS_GRIPPERALWAYS;
             rbbi.hwndChild = g_hwndStdBar;
-            rbbi.cxMinChild = 220;
+            rbbi.cxMinChild = 180;
             rbbi.cyMinChild = 26;
-            rbbi.cx = 260;
+            rbbi.cx = 210;
             SendMessageW(g_hwndRebar, RB_INSERTBANDW, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&rbbi));
 
             rbbi.fStyle = RBBS_BREAK | RBBS_GRIPPERALWAYS;
@@ -419,9 +499,13 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_hwndStatus = CreateWindowExW(0, STATUSCLASSNAMEW, nullptr,
                 WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(6), GetModuleHandleW(nullptr), nullptr);
+            g_hwndZoom = CreateWindowExW(0, TRACKBAR_CLASSW, nullptr,
+                WS_CHILD | TBS_HORZ | TBS_NOTICKS,
+                0, 0, 120, 18, g_hwndStatus, reinterpret_cast<HMENU>(ID_WP_ZOOM_SLIDER), GetModuleHandleW(nullptr), nullptr);
+            SendMessageW(g_hwndZoom, TBM_SETRANGE, TRUE, MAKELONG(50, 250));
+            SendMessageW(g_hwndZoom, TBM_SETPOS, TRUE, 100);
 
             ApplyWpEra(g_era);
-            ApplyWindowShellIcons(hwnd, 1);
             UpdateWpTitle();
             return 0;
         }
@@ -442,7 +526,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             if (id == ID_WP_FONT_COMBO && code == CBN_SELCHANGE) {
                 LRESULT idx = SendMessageW(g_hwndFontCombo, CB_GETCURSEL, 0, 0);
                 wchar_t face[64] = {};
-                SendMessageW(g_hwndFontCombo, CB_GETLBTEXT, idx, reinterpret_cast<LPARAM>(face));
+                SendMessageW(g_hwndFontCombo, CB_GETLBTEXT, static_cast<WPARAM>(idx), reinterpret_cast<LPARAM>(face));
                 ApplyFontName(face);
                 return 0;
             }
@@ -450,7 +534,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 wchar_t num[16] = {};
                 if (code == CBN_SELCHANGE) {
                     LRESULT idx = SendMessageW(g_hwndSizeCombo, CB_GETCURSEL, 0, 0);
-                    SendMessageW(g_hwndSizeCombo, CB_GETLBTEXT, idx, reinterpret_cast<LPARAM>(num));
+                    SendMessageW(g_hwndSizeCombo, CB_GETLBTEXT, static_cast<WPARAM>(idx), reinterpret_cast<LPARAM>(num));
                 } else {
                     GetWindowTextW(g_hwndSizeCombo, num, 16);
                 }
@@ -474,7 +558,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     OPENFILENAMEW ofn{};
                     ofn.lStructSize = sizeof(ofn);
                     ofn.hwndOwner = hwnd;
-                    ofn.lpstrFilter = L"Rich Text & Text (*.rtf;*.txt)\0*.rtf;*.txt\0All Files (*.*)\0*.*\0";
+                    ofn.lpstrFilter = L"Rich Text & Text (*.rtf;.txt)\0*.rtf;.txt\0All Files (*.*)\0*.*\0";
                     ofn.lpstrFile = file;
                     ofn.nMaxFile = MAX_PATH;
                     ofn.Flags = OFN_FILEMUSTEXIST;
@@ -499,7 +583,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case ID_WP_ABOUT: {
                     std::wstring msgText = L"Writer++\nActive Shell Era: ";
                     msgText += EraName(g_era);
-                    msgText += L"\n\nClean-room RichEdit50W word processor with ReBar formatting, inch ruler & live word count.";
+                    msgText += L"\n\nClean-room RichEdit50W word processor with ReBar formatting, inch ruler, zoom slider & live word count.";
                     MessageBoxW(hwnd, msgText.c_str(), L"About Writer++", MB_ICONINFORMATION);
                     break;
                 }
@@ -507,7 +591,9 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_DESTROY:
-            if (g_hUiFont) DeleteObject(g_hUiFont);
+            if (g_hStdIml) { ImageList_Destroy(g_hStdIml); g_hStdIml = nullptr; }
+            if (g_hDeskBrush) { DeleteObject(g_hDeskBrush); g_hDeskBrush = nullptr; }
+            if (g_hUiFont) { DeleteObject(g_hUiFont); g_hUiFont = nullptr; }
             PostQuitMessage(0);
             return 0;
     }
@@ -532,7 +618,6 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     wc.hInstance = hInst;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-    wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1);
     wc.lpszClassName = L"PrismWordPadClass";
     RegisterClassExW(&wc);
 
@@ -569,4 +654,3 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     if (hRichEdit) FreeLibrary(hRichEdit);
     return static_cast<int>(msg.wParam);
 }
-
