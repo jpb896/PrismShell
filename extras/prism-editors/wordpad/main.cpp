@@ -282,7 +282,9 @@ void ResizeWpLayout() {
         topH = 118;
     } else {
         if (g_ribbon.hwnd) ShowWindow(g_ribbon.hwnd, SW_HIDE);
-        ShowWindow(g_hwndRebar, SW_SHOW);
+SetParent(g_hwndFontCombo, g_hwndRebar);
+SetParent(g_hwndSizeCombo, g_hwndRebar);
+ShowWindow(g_hwndRebar, SW_SHOW);
         MoveWindow(g_hwndRebar, 0, 0, clientW, 0, TRUE);
         RECT rr{};
         GetWindowRect(g_hwndRebar, &rr);
@@ -503,7 +505,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             rbbi.cx = 360;
             SendMessageW(g_hwndRebar, RB_INSERTBANDW, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&rbbi));
 
-            g_ribbon.Create(hwnd, GetModuleHandleW(nullptr), g_era);
+            g_ribbon.Create(hwnd, GetModuleHandleW(nullptr), g_era, g_hwndFontCombo, g_hwndSizeCombo);
 
             g_hwndRuler = CreateWindowExW(0, L"PrismRulerClass", nullptr, WS_CHILD | WS_VISIBLE,
                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(4), GetModuleHandleW(nullptr), nullptr);
@@ -682,3 +684,4 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     if (hRichEdit) FreeLibrary(hRichEdit);
     return static_cast<int>(msg.wParam);
 }
+

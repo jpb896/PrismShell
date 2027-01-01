@@ -3,6 +3,7 @@
 #define _UNICODE
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
 #include <algorithm>
 #include <vector>
 #include <string>
@@ -12,6 +13,7 @@ struct RibbonBtn {
     int cmdId;
     std::wstring label;
     std::wstring group;
+    int shellIconIdx = -1; // -1 = typographic glyph (B/I/U/A)
     RECT rc{};
     bool isToggle = false;
     bool active = false;
@@ -21,6 +23,8 @@ class PrismRibbon {
 public:
     HWND hwnd = nullptr;
     HWND parent = nullptr;
+    HWND hFontCombo = nullptr;
+    HWND hSizeCombo = nullptr;
     ShellEra era = ShellEra::Win7;
     int activeTab = 0; // 0 = Home, 1 = View
     int hoverIdx = -1;
@@ -39,16 +43,25 @@ public:
         if (hSmall) { DeleteObject(hSmall); hSmall = nullptr; }
     }
 
-    void Create(HWND hParent, HINSTANCE hInst, ShellEra initialEra) {
+    static HICON LoadShell32Icon(int iconIndex) {
+        if (iconIndex < 0) return nullptr;
+        HICON hIcon = nullptr;
+        ExtractIconExW(L"shell32.dll", iconIndex, nullptr, &hIcon, 1);
+        return hIcon;
+    }
+
+    void Create(HWND hParent, HINSTANCE hInst, ShellEra initialEra, HWND fontCombo, HWND sizeCombo) {
         DestroyResources();
         parent = hParent;
         era = initialEra;
+        hFontCombo = fontCombo;
+        hSizeCombo = sizeCombo;
         hFont = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                             DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                             CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        hBold = CreateFontW(-12, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
-                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                            CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        hBold = CreateFontW(-13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+                           DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                           CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
         hSmall = CreateFontW(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                              DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                              CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
@@ -67,33 +80,36 @@ public:
 
     void SetEra(ShellEra newEra) {
         era = newEra;
-        if (hwnd) InvalidateRect(hwnd, nullptr, TRUE);
+        if (hwnd) {
+            Layout();
+            InvalidateRect(hwnd, nullptr, TRUE);
+        }
     }
 
     void RebuildButtons() {
         buttons.clear();
         if (activeTab == 0) {
-            buttons.push_back({ 204, L"Paste",   L"Clipboard" });
-            buttons.push_back({ 202, L"Cut",     L"Clipboard" });
-            buttons.push_back({ 203, L"Copy",    L"Clipboard" });
-            buttons.push_back({ 301, L"Bold",    L"Font", {}, true });
-            buttons.push_back({ 302, L"Italic",  L"Font", {}, true });
-            buttons.push_back({ 303, L"Under",   L"Font", {}, true });
-            buttons.push_back({ 304, L"Color",   L"Font" });
-            buttons.push_back({ 401, L"Left",    L"Paragraph" });
-            buttons.push_back({ 402, L"Center",  L"Paragraph" });
-            buttons.push_back({ 403, L"Right",   L"Paragraph" });
-            buttons.push_back({ 404, L"Bullets", L"Paragraph" });
-            buttons.push_back({ 102, L"Open",    L"File" });
-            buttons.push_back({ 103, L"Save",    L"File" });
+            buttons.push_back({ 204, L"Paste",   L"Clipboard", 260 });
+            buttons.push_back({ 202, L"Cut",     L"Clipboard", 131 });
+            buttons.push_back({ 203, L"Copy",    L"Clipboard", 134 });
+            buttons.push_back({ 301, L"B",       L"Font", -1, {}, true });
+            buttons.push_back({ 302, L"I",       L"Font", -1, {}, true });
+            buttons.push_back({ 303, L"U",       L"Font", -1, {}, true });
+            buttons.push_back({ 304, L"A",       L"Font", -1 });
+            buttons.push_back({ 401, L"Left",    L"Paragraph", 1 });
+            buttons.push_back({ 402, L"Center",  L"Paragraph", 1 });
+            buttons.push_back({ 403, L"Right",   L"Paragraph", 1 });
+            buttons.push_back({ 404, L"Bullets", L"Paragraph", 70 });
+            buttons.push_back({ 102, L"Open",    L"Document", 4 });
+            buttons.push_back({ 103, L"Save",    L"Document", 6 });
         } else {
-            buttons.push_back({ 650, L"Zoom In",  L"Zoom" });
-            buttons.push_back({ 651, L"Zoom Out", L"Zoom" });
-            buttons.push_back({ 652, L"100%",     L"Zoom" });
-            buttons.push_back({ 603, L"Win 7",    L"Era Style" });
-            buttons.push_back({ 604, L"Win 8",    L"Era Style" });
-            buttons.push_back({ 605, L"Win 10",   L"Era Style" });
-            buttons.push_back({ 601, L"Win XP",   L"Era Style" });
+            buttons.push_back({ 650, L"Zoom In",  L"Zoom", 22 });
+            buttons.push_back({ 651, L"Zoom Out", L"Zoom", 22 });
+            buttons.push_back({ 652, L"100%",     L"Zoom", 15 });
+            buttons.push_back({ 603, L"Win 7",    L"Era Style", 15 });
+            buttons.push_back({ 604, L"Win 8",    L"Era Style", 15 });
+            buttons.push_back({ 605, L"Win 10",   L"Era Style", 15 });
+            buttons.push_back({ 601, L"Win XP",   L"Era Style", 15 });
         }
         Layout();
         if (hwnd) InvalidateRect(hwnd, nullptr, TRUE);
@@ -103,12 +119,38 @@ public:
         if (!hwnd) return;
         int x = 14;
         std::wstring lastGroup;
+        bool placedCombos = false;
+
         for (size_t i = 0; i < buttons.size(); ++i) {
             if (!lastGroup.empty() && buttons[i].group != lastGroup) x += 14;
             lastGroup = buttons[i].group;
+
+            if (activeTab == 0 && buttons[i].group == L"Font" && !placedCombos) {
+                placedCombos = true;
+                if (hFontCombo && hSizeCombo && IsWindowVisible(hwnd)) {
+                    SetParent(hFontCombo, hwnd);
+                    SetParent(hSizeCombo, hwnd);
+                    MoveWindow(hFontCombo, x, 36, 145, 220, TRUE);
+                    MoveWindow(hSizeCombo, x + 149, 36, 52, 220, TRUE);
+                }
+                int fx = x;
+                for (size_t j = i; j < buttons.size() && buttons[j].group == L"Font"; ++j) {
+                    buttons[j].rc = { fx, 64, fx + 34, 90 };
+                    fx += 38;
+                }
+                x += 205;
+                while (i + 1 < buttons.size() && buttons[i + 1].group == L"Font") ++i;
+                continue;
+            }
+
             int w = std::max<int>(48, static_cast<int>(buttons[i].label.size() * 7 + 18));
             buttons[i].rc = { x, 34, x + w, 92 };
             x += w + 4;
+        }
+
+        if (activeTab != 0 && hFontCombo && hSizeCombo) {
+            MoveWindow(hFontCombo, -300, 0, 145, 220, FALSE);
+            MoveWindow(hSizeCombo, -300, 0, 52, 220, FALSE);
         }
     }
 
@@ -186,16 +228,17 @@ public:
         for (size_t i = 0; i < buttons.size(); ++i) {
             const auto& b = buttons[i];
             if (!curGroup.empty() && b.group != curGroup) {
+                int prevRight = (curGroup == L"Font" && activeTab == 0) ? (groupStartX + 201) : buttons[i - 1].rc.right;
                 SelectObject(hdc, hSmall ? hSmall : GetStockObject(DEFAULT_GUI_FONT));
                 SetTextColor(hdc, mutedCol);
-                RECT grc = { groupStartX, 94, buttons[i - 1].rc.right, 114 };
+                RECT grc = { groupStartX, 94, prevRight, 114 };
                 DrawTextW(hdc, curGroup.c_str(), -1, &grc, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
                 SelectObject(hdc, hBorder);
-                int divX = buttons[i - 1].rc.right + 7;
+                int divX = prevRight + 7;
                 MoveToEx(hdc, divX, 32, nullptr);
                 LineTo(hdc, divX, 110);
-                groupStartX = b.rc.left;
+                groupStartX = (b.group == L"Font" && activeTab == 0) ? (divX + 7) : b.rc.left;
             }
             curGroup = b.group;
 
@@ -206,10 +249,23 @@ public:
                 FrameRect(hdc, &b.rc, hAccent);
             }
 
-            SelectObject(hdc, (b.label == L"Bold" && hBold) ? hBold : (hFont ? hFont : GetStockObject(DEFAULT_GUI_FONT)));
-            SetTextColor(hdc, textCol);
-            RECT tr = b.rc;
-            DrawTextW(hdc, b.label.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            if (b.shellIconIdx >= 0) {
+                HICON hIc = LoadShell32Icon(b.shellIconIdx);
+                if (hIc) {
+                    int ix = b.rc.left + ((b.rc.right - b.rc.left) - 16) / 2;
+                    DrawIconEx(hdc, ix, b.rc.top + 6, hIc, 16, 16, 0, nullptr, DI_NORMAL);
+                    DestroyIcon(hIc);
+                }
+                SelectObject(hdc, hSmall ? hSmall : GetStockObject(DEFAULT_GUI_FONT));
+                SetTextColor(hdc, textCol);
+                RECT tr = { b.rc.left, b.rc.top + 26, b.rc.right, b.rc.bottom - 2 };
+                DrawTextW(hdc, b.label.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            } else {
+                SelectObject(hdc, ((b.label == L"B" || b.label == L"A") && hBold) ? hBold : (hFont ? hFont : GetStockObject(DEFAULT_GUI_FONT)));
+                SetTextColor(hdc, (b.label == L"A") ? RGB(192, 0, 0) : textCol);
+                RECT tr = b.rc;
+                DrawTextW(hdc, b.label.c_str(), -1, &tr, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            }
         }
         if (!curGroup.empty() && !buttons.empty()) {
             SelectObject(hdc, hSmall ? hSmall : GetStockObject(DEFAULT_GUI_FONT));
@@ -236,6 +292,8 @@ public:
         if (!self) return DefWindowProcW(hwnd, msg, wParam, lParam);
 
         switch (msg) {
+            case WM_COMMAND:
+                return SendMessageW(self->parent, WM_COMMAND, wParam, lParam);
             case WM_PAINT: {
                 PAINTSTRUCT ps{};
                 HDC hdc = BeginPaint(hwnd, &ps);
@@ -297,3 +355,4 @@ public:
         return DefWindowProcW(hwnd, msg, wParam, lParam);
     }
 };
+
