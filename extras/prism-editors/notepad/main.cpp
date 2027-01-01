@@ -9,6 +9,7 @@
 #include <string>
 #include "../common/os_era.h"
 #include "../common/file_io.h"
+#include "../common/shell_icons.h"
 
 enum CmdId {
     ID_FILE_NEW = 101, ID_FILE_OPEN, ID_FILE_SAVE, ID_FILE_SAVEAS, ID_FILE_EXIT,
@@ -365,6 +366,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(2), GetModuleHandleW(nullptr), nullptr);
             ApplyEraStyle(g_era);
+            ApplyWindowShellIcons(hwnd, 70);
             UpdateTitle();
             return 0;
         }
@@ -531,3 +533,4 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     if (g_hFont) DeleteObject(g_hFont);
     return static_cast<int>(msg.wParam);
 }
+

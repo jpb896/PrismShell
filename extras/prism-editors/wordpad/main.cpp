@@ -9,6 +9,7 @@
 #include <vector>
 #include "../common/os_era.h"
 #include "../common/file_io.h"
+#include "../common/shell_icons.h"
 
 enum WpCmd {
     ID_WP_NEW = 101, ID_WP_OPEN, ID_WP_SAVE, ID_WP_SAVEAS, ID_WP_PRINT, ID_WP_EXIT,
@@ -324,18 +325,16 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER,
                 0, 0, 0, 0, g_hwndRebar, reinterpret_cast<HMENU>(2), GetModuleHandleW(nullptr), nullptr);
             SendMessageW(g_hwndStdBar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
-            TBADDBITMAP tbab{ HINST_COMMCTRL, IDB_STD_SMALL_COLOR };
-            SendMessageW(g_hwndStdBar, TB_ADDBITMAP, 0, reinterpret_cast<LPARAM>(&tbab));
+            HIMAGELIST himl = CreateWriterToolbarImageList();
+            SendMessageW(g_hwndStdBar, TB_SETIMAGELIST, 0, reinterpret_cast<LPARAM>(himl));
+
             TBBUTTON stdBtns[] = {
-                { STD_FILENEW,  ID_WP_NEW,   TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
-                { STD_FILEOPEN, ID_WP_OPEN,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
-                { STD_FILESAVE, ID_WP_SAVE,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
-                { 0,            0,           TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0 },
-                { STD_CUT,      ID_WP_CUT,   TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
-                { STD_COPY,     ID_WP_COPY,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
-                { STD_PASTE,    ID_WP_PASTE, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
-                { 0,            0,           TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0 },
-                { STD_UNDO,     ID_WP_UNDO,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 }
+                { 0, ID_WP_NEW,   TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { 1, ID_WP_OPEN,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { 2, ID_WP_SAVE,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { 3, ID_WP_PRINT, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { 0, 0,           TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0 },
+                { 4, ID_WP_ABOUT, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 }
             };
             SendMessageW(g_hwndStdBar, TB_ADDBUTTONSW, _countof(stdBtns), reinterpret_cast<LPARAM>(stdBtns));
 
@@ -422,6 +421,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(6), GetModuleHandleW(nullptr), nullptr);
 
             ApplyWpEra(g_era);
+            ApplyWindowShellIcons(hwnd, 1);
             UpdateWpTitle();
             return 0;
         }
@@ -569,3 +569,4 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     if (hRichEdit) FreeLibrary(hRichEdit);
     return static_cast<int>(msg.wParam);
 }
+
