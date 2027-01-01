@@ -318,9 +318,15 @@ public:
 
         HRESULT STDMETHODCALLTYPE UpdateProperty(UINT32 commandId, REFPROPERTYKEY key, const PROPVARIANT* currentValue, PROPVARIANT* newValue) override {
         if (!newValue) return E_POINTER;
-        if (commandId == 310 && key == PKEY_FontProperties && currentValue && currentValue->vt == VT_UNKNOWN && currentValue->punkVal && hwndRich) {
+        if (commandId == 310 && key == PKEY_FontProperties && hwndRich) {
             IPropertyStore* store = nullptr;
-            if (SUCCEEDED(currentValue->punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store))) && store) {
+            if (currentValue && currentValue->vt == VT_UNKNOWN && currentValue->punkVal) {
+                currentValue->punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store));
+            }
+            if (!store) {
+                PSCreateMemoryPropertyStore(IID_IPropertyStore, reinterpret_cast<void**>(&store));
+            }
+            if (store) {
                 CHARFORMAT2W cf{}; cf.cbSize = sizeof(cf);
                 SendMessageW(hwndRich, EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
                 PROPVARIANT pv;
@@ -434,5 +440,7 @@ public:
         ribbonHeight = 0;
     }
 };
+
+
 
 
