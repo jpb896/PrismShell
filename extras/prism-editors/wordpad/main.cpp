@@ -9,6 +9,7 @@
 #include <vector>
 #include "../common/os_era.h"
 #include "../common/file_io.h"
+#include "../common/prism_ribbon.h"
 
 enum WpCmd {
     ID_WP_NEW = 101, ID_WP_OPEN, ID_WP_SAVE, ID_WP_SAVEAS, ID_WP_PRINT, ID_WP_EXIT,
@@ -17,9 +18,12 @@ enum WpCmd {
     ID_WP_ALIGN_L = 401, ID_WP_ALIGN_C, ID_WP_ALIGN_R, ID_WP_BULLET,
     ID_WP_FONT_COMBO = 501, ID_WP_SIZE_COMBO, ID_WP_ZOOM_SLIDER,
     ID_WP_ERA_2000 = 600, ID_WP_ERA_XP, ID_WP_ERA_VISTA, ID_WP_ERA_7, ID_WP_ERA_8, ID_WP_ERA_10,
+    ID_WP_ZOOM_IN = 650, ID_WP_ZOOM_OUT, ID_WP_ZOOM_100,
     ID_WP_ABOUT = 701
 };
 
+static HMENU g_hClassicMenu;
+static PrismRibbon g_ribbon;
 static ShellEra g_era;
 static HWND g_hwndMain, g_hwndRebar, g_hwndStdBar, g_hwndFmtBar, g_hwndFontCombo, g_hwndSizeCombo, g_hwndRuler, g_hwndRich, g_hwndStatus, g_hwndZoom;
 static HFONT g_hUiFont;
@@ -270,13 +274,24 @@ void ResizeWpLayout() {
     int clientW = rc.right - rc.left;
     int clientH = rc.bottom - rc.top;
 
-    MoveWindow(g_hwndRebar, 0, 0, clientW, 0, TRUE);
-    SendMessageW(g_hwndStatus, WM_SIZE, 0, 0);
+    int topH = 0;
+    if (g_era >= ShellEra::Win7 && g_ribbon.hwnd) {
+        ShowWindow(g_hwndRebar, SW_HIDE);
+        ShowWindow(g_ribbon.hwnd, SW_SHOW);
+        MoveWindow(g_ribbon.hwnd, 0, 0, clientW, 118, TRUE);
+        topH = 118;
+    } else {
+        if (g_ribbon.hwnd) ShowWindow(g_ribbon.hwnd, SW_HIDE);
+        ShowWindow(g_hwndRebar, SW_SHOW);
+        MoveWindow(g_hwndRebar, 0, 0, clientW, 0, TRUE);
+        RECT rr{};
+        GetWindowRect(g_hwndRebar, &rr);
+        topH = rr.bottom - rr.top;
+    }
 
-    RECT rr{}, sr{};
-    GetWindowRect(g_hwndRebar, &rr);
+    SendMessageW(g_hwndStatus, WM_SIZE, 0, 0);
+    RECT sr{};
     GetWindowRect(g_hwndStatus, &sr);
-    int topH = rr.bottom - rr.top;
     int botH = sr.bottom - sr.top;
     int rulerH = 24;
 
@@ -317,8 +332,14 @@ void ApplyWpEra(ShellEra newEra) {
     SendMessageW(g_hwndFontCombo, CB_SELECTSTRING, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(defaultFont));
     ApplyFontName(defaultFont);
 
-    HMENU hMenu = GetMenu(g_hwndMain);
-    CheckMenuRadioItem(hMenu, ID_WP_ERA_2000, ID_WP_ERA_10, ID_WP_ERA_2000 + static_cast<int>(g_era), MF_BYCOMMAND);
+    if (g_era >= ShellEra::Win7) {
+        SetMenu(g_hwndMain, nullptr);
+        g_ribbon.SetEra(g_era);
+    } else {
+        SetMenu(g_hwndMain, g_hClassicMenu);
+        CheckMenuRadioItem(g_hClassicMenu, ID_WP_ERA_2000, ID_WP_ERA_10, ID_WP_ERA_2000 + static_cast<int>(g_era), MF_BYCOMMAND);
+    }
+    DrawMenuBar(g_hwndMain);
     ResizeWpLayout();
     UpdateWordCount();
 }
@@ -482,6 +503,8 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             rbbi.cx = 360;
             SendMessageW(g_hwndRebar, RB_INSERTBANDW, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&rbbi));
 
+            g_ribbon.Create(hwnd, GetModuleHandleW(nullptr), g_era);
+
             g_hwndRuler = CreateWindowExW(0, L"PrismRulerClass", nullptr, WS_CHILD | WS_VISIBLE,
                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(4), GetModuleHandleW(nullptr), nullptr);
             g_hwndRich = CreateWindowExW(WS_EX_CLIENTEDGE, MSFTEDIT_CLASS, L"",
@@ -546,6 +569,9 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
             switch (id) {
+                case ID_WP_ZOOM_IN: ApplyZoomPct(g_zoomPct + 20); break;
+                case ID_WP_ZOOM_OUT: ApplyZoomPct(g_zoomPct - 20); break;
+                case ID_WP_ZOOM_100: ApplyZoomPct(100); break;
                 case ID_WP_NEW:
                     SetWindowTextW(g_hwndRich, L"");
                     g_filePath.clear();
@@ -591,6 +617,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_DESTROY:
+            g_ribbon.DestroyResources();
             if (g_hStdIml) { ImageList_Destroy(g_hStdIml); g_hStdIml = nullptr; }
             if (g_hDeskBrush) { DeleteObject(g_hDeskBrush); g_hDeskBrush = nullptr; }
             if (g_hUiFont) { DeleteObject(g_hUiFont); g_hUiFont = nullptr; }
@@ -621,9 +648,10 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     wc.lpszClassName = L"PrismWordPadClass";
     RegisterClassExW(&wc);
 
+    g_hClassicMenu = BuildWpMenus();
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Document - Writer++",
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 980, 700,
-        nullptr, BuildWpMenus(), hInst, nullptr);
+        nullptr, g_hClassicMenu, hInst, nullptr);
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
 
