@@ -583,3 +583,7 @@ wine-fixes/urlmon-filter-release.patch
 wine-fixes/urlmon-read-reference.patch
 wine-fixes/ole32-drag-scroll-effect.patch
 shell-base/ntdll-personal-folder-ini.patch
+wine-fixes/win32u-popup-menu-position.patch
+wine-fixes/win32u-alpha-blend-saturate.patch
+display/winex11-external-drop-shadow-refresh.patch
+wine-fixes/win32u-narrow-window-region.patch
