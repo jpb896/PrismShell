@@ -10,6 +10,7 @@
 #include "../common/os_era.h"
 #include "../common/file_io.h"
 #include "../common/shell_icons.h"
+#include "../common/app_icons.h"
 
 enum CmdId {
     ID_FILE_NEW = 101, ID_FILE_OPEN, ID_FILE_SAVE, ID_FILE_SAVEAS, ID_FILE_EXIT,
@@ -115,6 +116,7 @@ void ResizeLayout() {
 
 void ApplyEraStyle(ShellEra newEra) {
     g_era = newEra;
+    ApplyEraIcons(g_hwndMain, g_era);
     LONG_PTR exStyle = GetWindowLongPtrW(g_hwndEdit, GWL_EXSTYLE);
     if (g_era <= ShellEra::WinVista) exStyle |= WS_EX_CLIENTEDGE;
     else exStyle &= ~WS_EX_CLIENTEDGE;

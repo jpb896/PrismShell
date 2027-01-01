@@ -3,7 +3,9 @@ CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "common/app.manifest"
 
 // Built once per program: -DPRISM_WORDPAD or -DPRISM_NOTEPAD
 #ifdef PRISM_WORDPAD
-1 ICON "res/writer.ico"
+1 ICON "res/writer_7.ico"
+2 ICON "res/writer_xp.ico"
+3 ICON "res/writer_2k.ico"
 200 BITMAP "res/linespacing16.bmp"
 201 BITMAP "res/linespacing32.bmp"
 202 BITMAP "res/exit16.bmp"
@@ -12,5 +14,7 @@ CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "common/app.manifest"
 205 BITMAP "res/about32.bmp"
 #include "wordpad/writer_ribbon.rc"
 #else
-1 ICON "res/notepad.ico"
+1 ICON "res/notepad_7.ico"
+2 ICON "res/notepad_xp.ico"
+3 ICON "res/notepad_2k.ico"
 #endif

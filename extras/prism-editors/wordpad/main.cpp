@@ -13,6 +13,7 @@
 #include "../common/prism_ribbon.h"
 #include "../common/native_ribbon.h"
 #include "ruler.h"
+#include "../common/app_icons.h"
 
 enum WpCmd {
     ID_WP_NEW = 101, ID_WP_OPEN, ID_WP_SAVE, ID_WP_SAVEAS, ID_WP_PRINT, ID_WP_EXIT,
@@ -533,6 +534,7 @@ void ResizeWpLayout() {
 
 void ApplyWpEra(ShellEra newEra) {
     g_era = newEra;
+    ApplyEraIcons(g_hwndMain, g_era);
     if (g_hDeskBrush) { DeleteObject(g_hDeskBrush); g_hDeskBrush = nullptr; }
     if (g_era == ShellEra::Win7) g_hDeskBrush = CreateSolidBrush(RGB(214, 224, 236));
     else if (g_era >= ShellEra::Win8) g_hDeskBrush = CreateSolidBrush(RGB(240, 240, 240));
