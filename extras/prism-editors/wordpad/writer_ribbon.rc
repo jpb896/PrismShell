@@ -201,4 +201,3 @@ BEGIN
 END
 
 APPLICATION_RIBBON    UIFILE    "wordpad//writer_ribbon.bml"
-

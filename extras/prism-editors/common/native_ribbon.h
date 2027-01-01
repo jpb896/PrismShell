@@ -13,27 +13,33 @@ enum UI_COMMANDTYPE { UI_COMMANDTYPE_UNKNOWN = 0 };
 enum UI_INVALIDATIONS { UI_INVALIDATIONS_STATE = 1, UI_INVALIDATIONS_VALUE = 2, UI_INVALIDATIONS_PROPERTY = 4, UI_INVALIDATIONS_ALLPROPERTIES = 8 };
 enum UI_OWNERSHIP { UI_OWNERSHIP_TRANSFER = 0, UI_OWNERSHIP_COPY = 1 };
 
-static const CLSID CLSID_PrismUIRibbonFramework = { 0x926749fa, 0x2615, 0x4987, { 0x88, 0x45, 0xc3, 0x3e, 0x65, 0xf2, 0xb9, 0x57 } };
-static const CLSID CLSID_PrismUIRibbonImgFactory = { 0x0f7434b6, 0x59b6, 0x4250, { 0x99, 0x9e, 0xd1, 0x68, 0xd6, 0xae, 0x42, 0x93 } };
-static const IID IID_PrismIUIFramework = { 0xf4f0385d, 0x6872, 0x43a8, { 0xad, 0x09, 0x4c, 0x33, 0x9c, 0xb3, 0xf5, 0xc5 } };
-static const IID IID_PrismIUIApplication = { 0xd428903c, 0x729a, 0x491d, { 0x91, 0x0d, 0x68, 0x2a, 0x08, 0xff, 0x25, 0x22 } };
-static const IID IID_PrismIUICommandHandler = { 0x75ae0a2d, 0xdc03, 0x4c9f, { 0x88, 0x83, 0x06, 0x96, 0x60, 0xd0, 0xbe, 0xb6 } };
-static const IID IID_PrismIUIRibbon = { 0x803982ab, 0x370a, 0x4f7e, { 0xa9, 0xe7, 0x87, 0x84, 0x03, 0x6a, 0x6e, 0x26 } };
-static const IID IID_PrismIUIImageFromBitmap = { 0x18aba7f3, 0x4c1c, 0x4ba2, { 0xbf, 0x6c, 0xf5, 0xc3, 0x32, 0x6f, 0xa8, 0x16 } };
-static const IID IID_PrismIUIImage = { 0x23c8c838, 0x4de6, 0x436b, { 0xab, 0x01, 0x55, 0x54, 0xbb, 0x7c, 0x30, 0xdf } };
+static const CLSID CLSID_PrismUIRibbonFramework = { 0x926749fa, 0x2615, 0x4987,{ 0x88, 0x45, 0xc3, 0x3e, 0x65, 0xf2, 0xb9, 0x57 } };
+static const CLSID CLSID_PrismUIRibbonImgFactory = { 0x0f7434b6, 0x59b6, 0x4250,{ 0x99, 0x9e, 0xd1, 0x68, 0xd6, 0xae, 0x42, 0x93 } };
+static const IID IID_PrismIUIFramework = { 0xf4f0385d, 0x6872, 0x43a8,{ 0xad, 0x09, 0x4c, 0x33, 0x9c, 0xb3, 0xf5, 0xc5 } };
+static const IID IID_PrismIUIApplication = { 0xd428903c, 0x729a, 0x491d,{ 0x91, 0x0d, 0x68, 0x2a, 0x08, 0xff, 0x25, 0x22 } };
+static const IID IID_PrismIUICommandHandler = { 0x75ae0a2d, 0xdc03, 0x4c9f,{ 0x88, 0x83, 0x06, 0x96, 0x60, 0xd0, 0xbe, 0xb6 } };
+static const IID IID_PrismIUIRibbon = { 0x803982ab, 0x370a, 0x4f7e,{ 0xa9, 0xe7, 0x87, 0x84, 0x03, 0x6a, 0x6e, 0x26 } };
+static const IID IID_PrismIUIImageFromBitmap = { 0x18aba7f3, 0x4c1c, 0x4ba2,{ 0xbf, 0x6c, 0xf5, 0xc3, 0x32, 0x6f, 0xa8, 0x16 } };
+static const IID IID_PrismIUIImage = { 0x23c8c838, 0x4de6, 0x436b,{ 0xab, 0x01, 0x55, 0x54, 0xbb, 0x7c, 0x30, 0xdf } };
 
 // UI_PKEY_SmallImage (pid 100) and UI_PKEY_LargeImage (pid 101)
-static const PROPERTYKEY PKEY_SmallImage = { { 0x00000009, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
-static const PROPERTYKEY PKEY_LargeImage = { { 0x00000007, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
+static const PROPERTYKEY PKEY_SmallImage = { { 0x00000009, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
+static const PROPERTYKEY PKEY_LargeImage = { { 0x00000007, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
 
-static const PROPERTYKEY PKEY_FontProperties = { { 0x00000300, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontFamily     = { { 0x00000301, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 8 };
-static const PROPERTYKEY PKEY_FontSize       = { { 0x00000302, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 5 };
-static const PROPERTYKEY PKEY_FontBold       = { { 0x00000303, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontItalic     = { { 0x00000304, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontUnderline  = { { 0x00000305, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontStrike     = { { 0x00000306, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
-static const PROPERTYKEY PKEY_FontFgColor    = { { 0x00000308, 0x7363, 0x696e, { 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+// Font keys: the first field is the decimal property index, the last is the VARTYPE
+static const PROPERTYKEY PKEY_FontProperties = { { 300, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
+static const PROPERTYKEY PKEY_FontFamily = { { 301, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 31 };
+static const PROPERTYKEY PKEY_FontSize = { { 302, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 14 };
+static const PROPERTYKEY PKEY_FontBold = { { 303, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontItalic = { { 304, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontUnderline = { { 305, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontStrike = { { 306, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontFgColor = { { 308, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 19 };
+static const PROPERTYKEY PKEY_FontChanged = { { 312, 0x7363, 0x696e,{ 0x84, 0x41, 0x79, 0x8a, 0xcf, 0x5a, 0xeb, 0xb7 } }, 13 };
+
+struct IPrismUISimplePropertySet : public IUnknown {
+    virtual HRESULT STDMETHODCALLTYPE GetValue(REFPROPERTYKEY key, PROPVARIANT* value) = 0;
+};
 
 struct IPrismIUIImage : public IUnknown {
     virtual HRESULT STDMETHODCALLTYPE GetBitmap(HBITMAP* bitmap) = 0;
@@ -74,35 +80,35 @@ struct IPrismIUIFramework : public IUnknown {
 
 inline int MapCmdToWordPadBmpBase(UINT32 cmdId) {
     switch (cmdId) {
-        case 101: return 60001; // New
-        case 102: return 60009; // Open
-        case 103: return 60017; // Save
-        case 104: return 60161; // Save As
-        case 106: return 60257; // Exit
-        case 701: return 60249; // About
-        case 201: return 51001; // Undo
-        case 205: return 51006; // Redo
-        case 204: return 60265; // Paste
-        case 202: return 60285; // Cut
-        case 203: return 60289; // Copy
-        case 405: return 51011; // Decrease Indent
-        case 406: return 51016; // Increase Indent
-        case 404: return 51031; // Bullets
-        case 407: return 60297; // Line Spacing
-        case 401: return 51021; // Align Left
-        case 402: return 60293; // Align Center
-        case 403: return 51026; // Align Right
-        case 408: return 60303; // Justify
-        case 420: return 60308; // Picture
-        case 421: return 60332; // Paint drawing
-        case 422: return 60340; // Date and time
-        case 423: return 60348; // Insert object
-        case 430: return 60356; // Find
-        case 431: return 60360; // Replace
-        case 432: return 60365; // Select all
-        case 650: return 60405; // Zoom in
-        case 651: return 60413; // Zoom out
-        case 652: return 60421; // Zoom 100%
+    case 101: return 60001; // New
+    case 102: return 60009; // Open
+    case 103: return 60017; // Save
+    case 104: return 60161; // Save As
+    case 106: return 60257; // Exit
+    case 701: return 60249; // About
+    case 201: return 51001; // Undo
+    case 205: return 51006; // Redo
+    case 204: return 60265; // Paste
+    case 202: return 60285; // Cut
+    case 203: return 60289; // Copy
+    case 405: return 51011; // Decrease Indent
+    case 406: return 51016; // Increase Indent
+    case 404: return 51031; // Bullets
+    case 407: return 60297; // Line Spacing
+    case 401: return 51021; // Align Left
+    case 402: return 60293; // Align Center
+    case 403: return 51026; // Align Right
+    case 408: return 60303; // Justify
+    case 420: return 60308; // Picture
+    case 421: return 60332; // Paint drawing
+    case 422: return 60340; // Date and time
+    case 423: return 60348; // Insert object
+    case 430: return 60356; // Find
+    case 431: return 60360; // Replace
+    case 432: return 60365; // Select all
+    case 650: return 60405; // Zoom in
+    case 651: return 60413; // Zoom out
+    case 652: return 60421; // Zoom 100%
     }
     return 0;
 }
@@ -142,7 +148,8 @@ public:
                     pRib->Release();
                 }
                 if (hwndParent) PostMessageW(hwndParent, WM_SIZE, 0, 0);
-            } else if (verb == UI_VIEWVERB_DESTROY) {
+            }
+            else if (verb == UI_VIEWVERB_DESTROY) {
                 ribbonHeight = 0;
             }
         }
@@ -188,7 +195,7 @@ public:
                 else if (v.ulVal == 1) { cf.dwMask |= mask; cf.dwEffects &= ~eff; }
             }
             PropVariantClear(&v);
-        };
+            };
         readTri(PKEY_FontBold, CFM_BOLD, CFE_BOLD);
         readTri(PKEY_FontItalic, CFM_ITALIC, CFE_ITALIC);
         readTri(PKEY_FontUnderline, CFM_UNDERLINE, CFE_UNDERLINE);
@@ -207,15 +214,67 @@ public:
         }
     }
 
-    HRESULT STDMETHODCALLTYPE Execute(UINT32 commandId, UI_EXECUTIONVERB verb, const PROPERTYKEY* key, const PROPVARIANT* currentValue, void*) override {
+    // Ask the ribbon to re-read the font at the current selection
+    void RefreshFont() {
+        if (active && pFramework)
+            pFramework->InvalidateUICommand(310, UI_INVALIDATIONS_PROPERTY, &PKEY_FontProperties);
+    }
+
+    // Copy the selection's formatting into the ribbon's font store
+    void FillFontStore(IPropertyStore* store) {
+        CHARFORMAT2W cf{};
+        cf.cbSize = sizeof(cf);
+        SendMessageW(hwndRich, EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
+        PROPVARIANT pv;
+
+        // A mixed selection is shown as a blank name and size
+        PropVariantInit(&pv);
+        const wchar_t* face = (cf.dwMask & CFM_FACE) ? cf.szFaceName : L"";
+        size_t bytes = (wcslen(face) + 1) * sizeof(wchar_t);
+        pv.pwszVal = static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
+        if (pv.pwszVal) {
+            memcpy(pv.pwszVal, face, bytes);
+            pv.vt = VT_LPWSTR;
+            store->SetValue(PKEY_FontFamily, pv);
+        }
+        PropVariantClear(&pv);
+
+        DECIMAL size{};
+        VarDecFromR8((cf.dwMask & CFM_SIZE) ? cf.yHeight / 20.0 : 0.0, &size);
+        PropVariantInit(&pv);
+        pv.decVal = size;
+        pv.vt = VT_DECIMAL;  // set after decVal, which overlaps vt
+        store->SetValue(PKEY_FontSize, pv);
+
+        // 1 = not set, 2 = set
+        auto writeTri = [&](REFPROPERTYKEY key, DWORD mask, DWORD eff) {
+            PROPVARIANT v; PropVariantInit(&v);
+            v.vt = VT_UI4;
+            v.ulVal = ((cf.dwMask & mask) && (cf.dwEffects & eff)) ? 2 : 1;
+            store->SetValue(key, v);
+            };
+        writeTri(PKEY_FontBold, CFM_BOLD, CFE_BOLD);
+        writeTri(PKEY_FontItalic, CFM_ITALIC, CFE_ITALIC);
+        writeTri(PKEY_FontUnderline, CFM_UNDERLINE, CFE_UNDERLINE);
+        writeTri(PKEY_FontStrike, CFM_STRIKEOUT, CFE_STRIKEOUT);
+    }
+
+    HRESULT STDMETHODCALLTYPE Execute(UINT32 commandId, UI_EXECUTIONVERB verb, const PROPERTYKEY* key, const PROPVARIANT* currentValue, void* commandExecutionProperties) override {
         if (commandId == 310 && key && *key == PKEY_FontProperties && currentValue && currentValue->vt == VT_UNKNOWN && currentValue->punkVal) {
-            if (verb == UI_EXECUTIONVERB_EXECUTE || verb == UI_EXECUTIONVERB_PREVIEW) {
-                IPropertyStore* store = nullptr;
-                if (SUCCEEDED(currentValue->punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store))) && store) {
-                    ApplyFontStore(store);
-                    store->Release();
-                }
+            // Hover previews are ignored, since nothing here would undo them
+            if (verb != UI_EXECUTIONVERB_EXECUTE) return S_OK;
+            // Apply only what the user changed, so a mixed selection keeps the rest
+            PROPVARIANT changed; PropVariantInit(&changed);
+            auto* props = static_cast<IPrismUISimplePropertySet*>(commandExecutionProperties);
+            IUnknown* source = currentValue->punkVal;
+            if (props && SUCCEEDED(props->GetValue(PKEY_FontChanged, &changed)) && changed.vt == VT_UNKNOWN && changed.punkVal)
+                source = changed.punkVal;
+            IPropertyStore* store = nullptr;
+            if (SUCCEEDED(source->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store))) && store) {
+                ApplyFontStore(store);
+                store->Release();
             }
+            PropVariantClear(&changed);
             return S_OK;
         }
         if (verb == UI_EXECUTIONVERB_EXECUTE && hwndParent) {
@@ -224,7 +283,19 @@ public:
         return S_OK;
     }
 
-    HRESULT STDMETHODCALLTYPE UpdateProperty(UINT32 commandId, REFPROPERTYKEY key, const PROPVARIANT*, PROPVARIANT* newValue) override {
+    HRESULT STDMETHODCALLTYPE UpdateProperty(UINT32 commandId, REFPROPERTYKEY key, const PROPVARIANT* currentValue, PROPVARIANT* newValue) override {
+        if (commandId == 310 && key == PKEY_FontProperties) {
+            if (!newValue || !hwndRich || !currentValue || currentValue->vt != VT_UNKNOWN || !currentValue->punkVal)
+                return E_NOTIMPL;
+            IPropertyStore* store = nullptr;
+            if (FAILED(currentValue->punkVal->QueryInterface(IID_IPropertyStore, reinterpret_cast<void**>(&store))) || !store)
+                return E_NOTIMPL;
+            FillFontStore(store);
+            PropVariantInit(newValue);
+            newValue->vt = VT_UNKNOWN;
+            newValue->punkVal = store;  // the reference passes to the ribbon
+            return S_OK;
+        }
         if (!newValue || !hWordPadRes || !pImgFactory) return E_NOTIMPL;
         bool isLarge = (key == PKEY_LargeImage);
         bool isSmall = (key == PKEY_SmallImage);
@@ -269,7 +340,13 @@ public:
             return false;
         }
         active = true;
-        pFramework->InvalidateUICommand(0, UI_INVALIDATIONS_ALLPROPERTIES, nullptr);
+        // Refresh only the images. Invalidating every property also re-queries the
+        // labels, which UpdateProperty does not supply.
+        for (UINT32 id = 101; id <= 701; ++id) {
+            if (!MapCmdToWordPadBmpBase(id)) continue;
+            pFramework->InvalidateUICommand(id, UI_INVALIDATIONS_PROPERTY, &PKEY_LargeImage);
+            pFramework->InvalidateUICommand(id, UI_INVALIDATIONS_PROPERTY, &PKEY_SmallImage);
+        }
         return true;
     }
 
@@ -291,7 +368,3 @@ public:
         ribbonHeight = 0;
     }
 };
-
-
-
-
