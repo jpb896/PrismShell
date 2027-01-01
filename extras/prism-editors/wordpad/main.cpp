@@ -10,6 +10,7 @@
 #include "../common/os_era.h"
 #include "../common/file_io.h"
 #include "../common/prism_ribbon.h"
+#include "../common/native_ribbon.h"
 
 enum WpCmd {
     ID_WP_NEW = 101, ID_WP_OPEN, ID_WP_SAVE, ID_WP_SAVEAS, ID_WP_PRINT, ID_WP_EXIT,
@@ -24,6 +25,7 @@ enum WpCmd {
 
 static HMENU g_hClassicMenu;
 static PrismRibbon g_ribbon;
+static NativeRibbonHost g_nativeRibbon;
 static ShellEra g_era;
 static HWND g_hwndMain, g_hwndRebar, g_hwndStdBar, g_hwndFmtBar, g_hwndFontCombo, g_hwndSizeCombo, g_hwndRuler, g_hwndRich, g_hwndStatus, g_hwndZoom;
 static HFONT g_hUiFont;
@@ -275,7 +277,11 @@ void ResizeWpLayout() {
     int clientH = rc.bottom - rc.top;
 
     int topH = 0;
-    if (g_era >= ShellEra::Win7 && g_ribbon.hwnd) {
+    if (g_era >= ShellEra::Win7 && g_nativeRibbon.active) {
+        ShowWindow(g_hwndRebar, SW_HIDE);
+        if (g_ribbon.hwnd) ShowWindow(g_ribbon.hwnd, SW_HIDE);
+        topH = static_cast<int>(g_nativeRibbon.ribbonHeight);
+    } else if (g_era >= ShellEra::Win7 && g_ribbon.hwnd) {
         ShowWindow(g_hwndRebar, SW_HIDE);
         ShowWindow(g_ribbon.hwnd, SW_SHOW);
         MoveWindow(g_ribbon.hwnd, 0, 0, clientW, 118, TRUE);
@@ -505,7 +511,10 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             rbbi.cx = 360;
             SendMessageW(g_hwndRebar, RB_INSERTBANDW, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&rbbi));
 
-            g_ribbon.Create(hwnd, GetModuleHandleW(nullptr), g_era, g_hwndFontCombo, g_hwndSizeCombo);
+            bool hasNativeRibbon = (g_era >= ShellEra::Win7) && g_nativeRibbon.TryInit(hwnd, GetModuleHandleW(nullptr));
+            if (!hasNativeRibbon) {
+                g_ribbon.Create(hwnd, GetModuleHandleW(nullptr), g_era, g_hwndFontCombo, g_hwndSizeCombo);
+            }
 
             g_hwndRuler = CreateWindowExW(0, L"PrismRulerClass", nullptr, WS_CHILD | WS_VISIBLE,
                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(4), GetModuleHandleW(nullptr), nullptr);
@@ -619,6 +628,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_DESTROY:
+            g_nativeRibbon.Shutdown();
             g_ribbon.DestroyResources();
             if (g_hStdIml) { ImageList_Destroy(g_hStdIml); g_hStdIml = nullptr; }
             if (g_hDeskBrush) { DeleteObject(g_hDeskBrush); g_hDeskBrush = nullptr; }
@@ -684,4 +694,5 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     if (hRichEdit) FreeLibrary(hRichEdit);
     return static_cast<int>(msg.wParam);
 }
+
 

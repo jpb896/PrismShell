@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Application xmlns="http://schemas.microsoft.com/windows/2009/Ribbon">
+  <Application.Commands>
+    <Command Name="cmdNew" Id="101" LabelTitle="New" />
+    <Command Name="cmdOpen" Id="102" LabelTitle="Open" />
+    <Command Name="cmdSave" Id="103" LabelTitle="Save" />
+    <Command Name="cmdSaveAs" Id="104" LabelTitle="Save As" />
+    <Command Name="cmdExit" Id="106" LabelTitle="Exit" />
+    <Command Name="cmdAbout" Id="701" LabelTitle="About Writer++" />
+    <Command Name="cmdPaste" Id="204" LabelTitle="Paste" />
+    <Command Name="cmdCut" Id="202" LabelTitle="Cut" />
+    <Command Name="cmdCopy" Id="203" LabelTitle="Copy" />
+    <Command Name="cmdBold" Id="301" LabelTitle="Bold" />
+    <Command Name="cmdItalic" Id="302" LabelTitle="Italic" />
+    <Command Name="cmdUnderline" Id="303" LabelTitle="Underline" />
+    <Command Name="cmdColor" Id="304" LabelTitle="Text Color" />
+    <Command Name="cmdAlignLeft" Id="401" LabelTitle="Align Left" />
+    <Command Name="cmdAlignCenter" Id="402" LabelTitle="Center" />
+    <Command Name="cmdAlignRight" Id="403" LabelTitle="Align Right" />
+    <Command Name="cmdBullets" Id="404" LabelTitle="Bullets" />
+    <Command Name="cmdZoomIn" Id="650" LabelTitle="Zoom In" />
+    <Command Name="cmdZoomOut" Id="651" LabelTitle="Zoom Out" />
+    <Command Name="cmdZoom100" Id="652" LabelTitle="100%" />
+    <Command Name="cmdTabHome" Id="801" LabelTitle="Home" />
+    <Command Name="cmdTabView" Id="802" LabelTitle="View" />
+    <Command Name="cmdGrpClipboard" Id="810" LabelTitle="Clipboard" />
+    <Command Name="cmdGrpFont" Id="811" LabelTitle="Font" />
+    <Command Name="cmdGrpParagraph" Id="812" LabelTitle="Paragraph" />
+    <Command Name="cmdGrpZoom" Id="813" LabelTitle="Zoom" />
+  </Application.Commands>
+  <Application.Views>
+    <Ribbon>
+      <Ribbon.ApplicationMenu>
+        <ApplicationMenu>
+          <MenuGroup>
+            <Button CommandName="cmdNew" />
+            <Button CommandName="cmdOpen" />
+            <Button CommandName="cmdSave" />
+            <Button CommandName="cmdSaveAs" />
+          </MenuGroup>
+          <MenuGroup>
+            <Button CommandName="cmdAbout" />
+            <Button CommandName="cmdExit" />
+          </MenuGroup>
+        </ApplicationMenu>
+      </Ribbon.ApplicationMenu>
+      <Ribbon.QuickAccessToolbar>
+        <QuickAccessToolbar>
+          <QuickAccessToolbar.ApplicationDefaults>
+            <Button CommandName="cmdSave" />
+          </QuickAccessToolbar.ApplicationDefaults>
+        </QuickAccessToolbar>
+      </Ribbon.QuickAccessToolbar>
+      <Ribbon.Tabs>
+        <Tab CommandName="cmdTabHome">
+          <Group CommandName="cmdGrpClipboard" SizeDefinition="ThreeButtons">
+            <Button CommandName="cmdPaste" />
+            <Button CommandName="cmdCut" />
+            <Button CommandName="cmdCopy" />
+          </Group>
+          <Group CommandName="cmdGrpFont" SizeDefinition="FourButtons">
+            <ToggleButton CommandName="cmdBold" />
+            <ToggleButton CommandName="cmdItalic" />
+            <ToggleButton CommandName="cmdUnderline" />
+            <Button CommandName="cmdColor" />
+          </Group>
+          <Group CommandName="cmdGrpParagraph" SizeDefinition="FourButtons">
+            <Button CommandName="cmdAlignLeft" />
+            <Button CommandName="cmdAlignCenter" />
+            <Button CommandName="cmdAlignRight" />
+            <Button CommandName="cmdBullets" />
+          </Group>
+        </Tab>
+        <Tab CommandName="cmdTabView">
+          <Group CommandName="cmdGrpZoom" SizeDefinition="ThreeButtons">
+            <Button CommandName="cmdZoomIn" />
+            <Button CommandName="cmdZoomOut" />
+            <Button CommandName="cmdZoom100" />
+          </Group>
+        </Tab>
+      </Ribbon.Tabs>
+    </Ribbon>
+  </Application.Views>
+</Application>
+

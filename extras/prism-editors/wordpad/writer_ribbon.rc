@@ -1,0 +1,145 @@
+// ******************************************************************************
+// * This is an automatically generated file containing the ribbon resource for *
+// * your application.                                                          *
+// ******************************************************************************
+
+#include "./writer_ribbon_ids.h"
+
+STRINGTABLE 
+BEGIN
+    cmdNew_LabelTitle_RESID L"New" /* LabelTitle cmdNew_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdOpen_LabelTitle_RESID L"Open" /* LabelTitle cmdOpen_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdSave_LabelTitle_RESID L"Save" /* LabelTitle cmdSave_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdSaveAs_LabelTitle_RESID L"Save As" /* LabelTitle cmdSaveAs_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdExit_LabelTitle_RESID L"Exit" /* LabelTitle cmdExit_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdAbout_LabelTitle_RESID L"About Writer++" /* LabelTitle cmdAbout_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdPaste_LabelTitle_RESID L"Paste" /* LabelTitle cmdPaste_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdCut_LabelTitle_RESID L"Cut" /* LabelTitle cmdCut_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdCopy_LabelTitle_RESID L"Copy" /* LabelTitle cmdCopy_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdBold_LabelTitle_RESID L"Bold" /* LabelTitle cmdBold_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdItalic_LabelTitle_RESID L"Italic" /* LabelTitle cmdItalic_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdUnderline_LabelTitle_RESID L"Underline" /* LabelTitle cmdUnderline_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdColor_LabelTitle_RESID L"Text Color" /* LabelTitle cmdColor_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdAlignLeft_LabelTitle_RESID L"Align Left" /* LabelTitle cmdAlignLeft_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdAlignCenter_LabelTitle_RESID L"Center" /* LabelTitle cmdAlignCenter_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdAlignRight_LabelTitle_RESID L"Align Right" /* LabelTitle cmdAlignRight_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdBullets_LabelTitle_RESID L"Bullets" /* LabelTitle cmdBullets_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdZoomIn_LabelTitle_RESID L"Zoom In" /* LabelTitle cmdZoomIn_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdZoomOut_LabelTitle_RESID L"Zoom Out" /* LabelTitle cmdZoomOut_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdZoom100_LabelTitle_RESID L"100%" /* LabelTitle cmdZoom100_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdTabHome_LabelTitle_RESID L"Home" /* LabelTitle cmdTabHome_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdTabView_LabelTitle_RESID L"View" /* LabelTitle cmdTabView_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdGrpClipboard_LabelTitle_RESID L"Clipboard" /* LabelTitle cmdGrpClipboard_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdGrpFont_LabelTitle_RESID L"Font" /* LabelTitle cmdGrpFont_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdGrpParagraph_LabelTitle_RESID L"Paragraph" /* LabelTitle cmdGrpParagraph_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdGrpZoom_LabelTitle_RESID L"Zoom" /* LabelTitle cmdGrpZoom_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    InternalCmd2_LabelTitle_RESID L"Label:InternalCmd2" /* LabelTitle InternalCmd2_LabelTitle_RESID: (null) */
+END
+
+APPLICATION_RIBBON    UIFILE    "wordpad/writer_ribbon.bml"
+
+

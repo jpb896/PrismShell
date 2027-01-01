@@ -1,7 +1,7 @@
 CXX := x86_64-w64-mingw32-g++
 WINDRES := x86_64-w64-mingw32-windres
 CXXFLAGS := -std=c++20 -O2 -Wall -municode -mwindows
-LDFLAGS := -static -static-libgcc -static-libstdc++ -lcomctl32 -lcomdlg32 -lshell32 -lgdi32 -luser32
+LDFLAGS := -static -static-libgcc -static-libstdc++ -lcomctl32 -lcomdlg32 -lshell32 -lgdi32 -luser32 -lole32 -luuid
 
 all: notepad.exe wordpad.exe
 
@@ -16,3 +16,4 @@ wordpad.exe: wordpad/main.cpp common/os_era.h common/file_io.h app_res.o
 
 clean:
 	rm -f app_res.o notepad.exe wordpad.exe
+
