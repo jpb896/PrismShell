@@ -4,23 +4,29 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <richedit.h>
+#include <algorithm>
 #include <string>
 #include <vector>
-#include <algorithm>
 #include "../common/os_era.h"
 #include "../common/file_io.h"
 
 enum WpCmd {
-    ID_WP_NEW = 101, ID_WP_OPEN, ID_WP_SAVE, ID_WP_EXIT,
-    ID_WP_BOLD = 201, ID_WP_ITALIC, ID_WP_UNDERLINE,
-    ID_WP_ALIGN_L = 301, ID_WP_ALIGN_C, ID_WP_ALIGN_R,
-    ID_WP_BULLET = 401, ID_WP_ABOUT = 501
+    ID_WP_NEW = 101, ID_WP_OPEN, ID_WP_SAVE, ID_WP_SAVEAS, ID_WP_PRINT, ID_WP_EXIT,
+    ID_WP_UNDO = 201, ID_WP_CUT, ID_WP_COPY, ID_WP_PASTE,
+    ID_WP_BOLD = 301, ID_WP_ITALIC, ID_WP_UNDERLINE, ID_WP_COLOR,
+    ID_WP_ALIGN_L = 401, ID_WP_ALIGN_C, ID_WP_ALIGN_R, ID_WP_BULLET,
+    ID_WP_FONT_COMBO = 501, ID_WP_SIZE_COMBO,
+    ID_WP_ERA_2000 = 600, ID_WP_ERA_XP, ID_WP_ERA_VISTA, ID_WP_ERA_7, ID_WP_ERA_8, ID_WP_ERA_10,
+    ID_WP_ABOUT = 701
 };
 
 static ShellEra g_era;
-static HWND g_hwndMain, g_hwndToolbar, g_hwndRich, g_hwndStatus;
+static HWND g_hwndMain, g_hwndRebar, g_hwndStdBar, g_hwndFmtBar, g_hwndFontCombo, g_hwndSizeCombo, g_hwndRuler, g_hwndRich, g_hwndStatus;
+static HFONT g_hUiFont;
 static std::wstring g_filePath;
 static bool g_dirty = false;
+static COLORREF g_curColor = RGB(0, 0, 0);
+static COLORREF g_customColors[16] = {};
 
 void UpdateWpTitle() {
     size_t sep = g_filePath.find_last_of(L"\\/");
@@ -41,12 +47,8 @@ void UpdateWordCount() {
     int words = 0;
     bool inWord = false;
     for (wchar_t ch : txt) {
-        if (ch == L' ' || ch == L'\r' || ch == L'\n' || ch == L'\t') {
-            inWord = false;
-        } else if (!inWord) {
-            inWord = true;
-            ++words;
-        }
+        if (ch == L' ' || ch == L'\r' || ch == L'\n' || ch == L'\t') inWord = false;
+        else if (!inWord) { inWord = true; ++words; }
     }
     wchar_t buf[160];
     wsprintfW(buf, L"  Words: %d   |   Characters: %d   |   Era: %s", words, len, EraName(g_era));
@@ -60,6 +62,43 @@ void ToggleCharFormat(DWORD mask, DWORD effect) {
     SendMessageW(g_hwndRich, EM_GETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
     cf.dwEffects ^= effect;
     SendMessageW(g_hwndRich, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
+}
+
+void ApplyFontName(const wchar_t* face) {
+    CHARFORMAT2W cf{};
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_FACE;
+    wcscpy_s(cf.szFaceName, face);
+    SendMessageW(g_hwndRich, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
+    SetFocus(g_hwndRich);
+}
+
+void ApplyFontSizePt(int pt) {
+    if (pt <= 0) return;
+    CHARFORMAT2W cf{};
+    cf.cbSize = sizeof(cf);
+    cf.dwMask = CFM_SIZE;
+    cf.yHeight = pt * 20;
+    SendMessageW(g_hwndRich, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
+    SetFocus(g_hwndRich);
+}
+
+void PickTextColor() {
+    CHOOSECOLORW cc{};
+    cc.lStructSize = sizeof(cc);
+    cc.hwndOwner = g_hwndMain;
+    cc.rgbResult = g_curColor;
+    cc.lpCustColors = g_customColors;
+    cc.Flags = CC_FULLOPEN | CC_RGBINIT;
+    if (ChooseColorW(&cc)) {
+        g_curColor = cc.rgbResult;
+        CHARFORMAT2W cf{};
+        cf.cbSize = sizeof(cf);
+        cf.dwMask = CFM_COLOR;
+        cf.crTextColor = g_curColor;
+        SendMessageW(g_hwndRich, EM_SETCHARFORMAT, SCF_SELECTION, reinterpret_cast<LPARAM>(&cf));
+    }
+    SetFocus(g_hwndRich);
 }
 
 void SetParaAlign(WORD align) {
@@ -80,17 +119,15 @@ void ToggleBullets() {
 }
 
 DWORD CALLBACK StreamInCb(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb, LONG* pcb) {
-    HANDLE hFile = reinterpret_cast<HANDLE>(dwCookie);
     DWORD read = 0;
-    BOOL ok = ReadFile(hFile, pbBuff, cb, &read, nullptr);
+    BOOL ok = ReadFile(reinterpret_cast<HANDLE>(dwCookie), pbBuff, cb, &read, nullptr);
     *pcb = static_cast<LONG>(read);
     return ok ? 0 : 1;
 }
 
 DWORD CALLBACK StreamOutCb(DWORD_PTR dwCookie, LPBYTE pbBuff, LONG cb, LONG* pcb) {
-    HANDLE hFile = reinterpret_cast<HANDLE>(dwCookie);
     DWORD written = 0;
-    BOOL ok = WriteFile(hFile, pbBuff, cb, &written, nullptr);
+    BOOL ok = WriteFile(reinterpret_cast<HANDLE>(dwCookie), pbBuff, cb, &written, nullptr);
     *pcb = static_cast<LONG>(written);
     return ok ? 0 : 1;
 }
@@ -139,27 +176,86 @@ void SaveRichFile(bool saveAs) {
     }
 }
 
+LRESULT CALLBACK RulerWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_PAINT) {
+        PAINTSTRUCT ps{};
+        HDC hdc = BeginPaint(hwnd, &ps);
+        RECT rc{};
+        GetClientRect(hwnd, &rc);
+        FillRect(hdc, &rc, reinterpret_cast<HBRUSH>(COLOR_BTNFACE + 1));
+
+        RECT paper = { 8, 3, rc.right - 8, rc.bottom - 3 };
+        FillRect(hdc, &paper, reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1));
+        DrawEdge(hdc, &paper, EDGE_SUNKEN, BF_RECT);
+
+        HPEN hPen = CreatePen(PS_SOLID, 1, RGB(90, 90, 90));
+        HGDIOBJ oldPen = SelectObject(hdc, hPen);
+        HGDIOBJ oldFont = SelectObject(hdc, g_hUiFont ? g_hUiFont : GetStockObject(DEFAULT_GUI_FONT));
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, RGB(60, 60, 60));
+
+        int dpiX = GetDeviceCaps(hdc, LOGPIXELSX);
+        int eighth = std::max<int>(6, dpiX / 8);
+        int tick = 0;
+        for (int x = paper.left + 8; x < paper.right - 8; x += eighth, ++tick) {
+            if (tick % 8 == 0 && tick > 0) {
+                wchar_t num[8];
+                wsprintfW(num, L"%d", tick / 8);
+                TextOutW(hdc, x - 3, 4, num, lstrlenW(num));
+            } else {
+                int h = (tick % 4 == 0) ? 7 : 4;
+                int midY = (paper.top + paper.bottom) / 2;
+                MoveToEx(hdc, x, midY - h / 2, nullptr);
+                LineTo(hdc, x, midY + h / 2);
+            }
+        }
+        SelectObject(hdc, oldFont);
+        SelectObject(hdc, oldPen);
+        DeleteObject(hPen);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
 void ResizeWpLayout() {
     RECT rc{};
     GetClientRect(g_hwndMain, &rc);
-    SendMessageW(g_hwndToolbar, TB_AUTOSIZE, 0, 0);
-    SendMessageW(g_hwndStatus, WM_SIZE, 0, 0);
-
-    RECT tr{}, sr{};
-    GetWindowRect(g_hwndToolbar, &tr);
-    GetWindowRect(g_hwndStatus, &sr);
-    int topH = tr.bottom - tr.top;
-    int botH = sr.bottom - sr.top;
-
     int clientW = rc.right - rc.left;
     int clientH = rc.bottom - rc.top;
-    if (g_era >= ShellEra::AeroWin7 && clientW > 760) {
+
+    MoveWindow(g_hwndRebar, 0, 0, clientW, 0, TRUE);
+    SendMessageW(g_hwndStatus, WM_SIZE, 0, 0);
+
+    RECT rr{}, sr{};
+    GetWindowRect(g_hwndRebar, &rr);
+    GetWindowRect(g_hwndStatus, &sr);
+    int topH = rr.bottom - rr.top;
+    int botH = sr.bottom - sr.top;
+    int rulerH = 24;
+
+    if (g_era >= ShellEra::Win7 && clientW > 780) {
         int pageW = std::min<int>(820, clientW - 64);
         int leftX = (clientW - pageW) / 2;
-        MoveWindow(g_hwndRich, leftX, topH + 10, pageW, clientH - topH - botH - 18, TRUE);
+        MoveWindow(g_hwndRuler, leftX, topH + 6, pageW, rulerH, TRUE);
+        MoveWindow(g_hwndRich, leftX, topH + 6 + rulerH, pageW, clientH - topH - botH - rulerH - 14, TRUE);
     } else {
-        MoveWindow(g_hwndRich, 0, topH, clientW, clientH - topH - botH, TRUE);
+        MoveWindow(g_hwndRuler, 0, topH, clientW, rulerH, TRUE);
+        MoveWindow(g_hwndRich, 0, topH + rulerH, clientW, clientH - topH - botH - rulerH, TRUE);
     }
+    InvalidateRect(g_hwndRuler, nullptr, TRUE);
+}
+
+void ApplyWpEra(ShellEra newEra) {
+    g_era = newEra;
+    const wchar_t* defaultFont = (g_era <= ShellEra::WinXP) ? L"Times New Roman" : L"Calibri";
+    SendMessageW(g_hwndFontCombo, CB_SELECTSTRING, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(defaultFont));
+    ApplyFontName(defaultFont);
+
+    HMENU hMenu = GetMenu(g_hwndMain);
+    CheckMenuRadioItem(hMenu, ID_WP_ERA_2000, ID_WP_ERA_10, ID_WP_ERA_2000 + static_cast<int>(g_era), MF_BYCOMMAND);
+    ResizeWpLayout();
+    UpdateWordCount();
 }
 
 HMENU BuildWpMenus() {
@@ -168,13 +264,22 @@ HMENU BuildWpMenus() {
     AppendMenuW(hFile, MF_STRING, ID_WP_NEW, L"&New\tCtrl+N");
     AppendMenuW(hFile, MF_STRING, ID_WP_OPEN, L"&Open...\tCtrl+O");
     AppendMenuW(hFile, MF_STRING, ID_WP_SAVE, L"&Save\tCtrl+S");
+    AppendMenuW(hFile, MF_STRING, ID_WP_SAVEAS, L"Save &As...");
     AppendMenuW(hFile, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hFile, MF_STRING, ID_WP_EXIT, L"E&xit");
+
+    HMENU hEdit = CreatePopupMenu();
+    AppendMenuW(hEdit, MF_STRING, ID_WP_UNDO, L"&Undo\tCtrl+Z");
+    AppendMenuW(hEdit, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(hEdit, MF_STRING, ID_WP_CUT, L"Cu&t\tCtrl+X");
+    AppendMenuW(hEdit, MF_STRING, ID_WP_COPY, L"&Copy\tCtrl+C");
+    AppendMenuW(hEdit, MF_STRING, ID_WP_PASTE, L"&Paste\tCtrl+V");
 
     HMENU hFmt = CreatePopupMenu();
     AppendMenuW(hFmt, MF_STRING, ID_WP_BOLD, L"&Bold\tCtrl+B");
     AppendMenuW(hFmt, MF_STRING, ID_WP_ITALIC, L"&Italic\tCtrl+I");
     AppendMenuW(hFmt, MF_STRING, ID_WP_UNDERLINE, L"&Underline\tCtrl+U");
+    AppendMenuW(hFmt, MF_STRING, ID_WP_COLOR, L"Text &Color...");
     AppendMenuW(hFmt, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hFmt, MF_STRING, ID_WP_ALIGN_L, L"Align &Left");
     AppendMenuW(hFmt, MF_STRING, ID_WP_ALIGN_C, L"Align &Center");
@@ -182,11 +287,24 @@ HMENU BuildWpMenus() {
     AppendMenuW(hFmt, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(hFmt, MF_STRING, ID_WP_BULLET, L"Toggle &Bullets");
 
+    HMENU hEra = CreatePopupMenu();
+    AppendMenuW(hEra, MF_STRING, ID_WP_ERA_2000, L"Windows &2000");
+    AppendMenuW(hEra, MF_STRING, ID_WP_ERA_XP, L"Windows &XP");
+    AppendMenuW(hEra, MF_STRING, ID_WP_ERA_VISTA, L"Windows &Vista");
+    AppendMenuW(hEra, MF_STRING, ID_WP_ERA_7, L"Windows &7");
+    AppendMenuW(hEra, MF_STRING, ID_WP_ERA_8, L"Windows &8 / 8.1");
+    AppendMenuW(hEra, MF_STRING, ID_WP_ERA_10, L"Windows &10");
+
+    HMENU hView = CreatePopupMenu();
+    AppendMenuW(hView, MF_POPUP, reinterpret_cast<UINT_PTR>(hEra), L"&Era Style Preview");
+
     HMENU hHelp = CreatePopupMenu();
     AppendMenuW(hHelp, MF_STRING, ID_WP_ABOUT, L"&About Writer++");
 
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hFile), L"&File");
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hEdit), L"&Edit");
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hFmt), L"F&ormat");
+    AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hView), L"&View");
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hHelp), L"&Help");
     return hMenu;
 }
@@ -195,49 +313,116 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
         case WM_CREATE: {
             g_hwndMain = hwnd;
-            g_hwndToolbar = CreateWindowExW(
-                0, TOOLBARCLASSNAMEW, nullptr,
-                WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST | CCS_TOP,
+            g_hUiFont = CreateFontW(-12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                    CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+            g_hwndRebar = CreateWindowExW(WS_EX_TOOLWINDOW, REBARCLASSNAMEW, nullptr,
+                WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN | RBS_VARHEIGHT | RBS_BANDBORDERS | CCS_NODIVIDER,
                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(1), GetModuleHandleW(nullptr), nullptr);
-            SendMessageW(g_hwndToolbar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
 
-            TBBUTTON btns[] = {
-                { I_IMAGENONE, ID_WP_NEW,       TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"New") },
-                { I_IMAGENONE, ID_WP_OPEN,      TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"Open") },
-                { I_IMAGENONE, ID_WP_SAVE,      TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"Save") },
-                { 0,           0,               TBSTATE_ENABLED, BTNS_SEP,                      {0}, 0, 0 },
+            g_hwndStdBar = CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr,
+                WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS | CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER,
+                0, 0, 0, 0, g_hwndRebar, reinterpret_cast<HMENU>(2), GetModuleHandleW(nullptr), nullptr);
+            SendMessageW(g_hwndStdBar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+            TBADDBITMAP tbab{ HINST_COMMCTRL, IDB_STD_SMALL_COLOR };
+            SendMessageW(g_hwndStdBar, TB_ADDBITMAP, 0, reinterpret_cast<LPARAM>(&tbab));
+            TBBUTTON stdBtns[] = {
+                { STD_FILENEW,  ID_WP_NEW,   TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { STD_FILEOPEN, ID_WP_OPEN,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { STD_FILESAVE, ID_WP_SAVE,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { 0,            0,           TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0 },
+                { STD_CUT,      ID_WP_CUT,   TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { STD_COPY,     ID_WP_COPY,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { STD_PASTE,    ID_WP_PASTE, TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 },
+                { 0,            0,           TBSTATE_ENABLED, BTNS_SEP,    {0}, 0, 0 },
+                { STD_UNDO,     ID_WP_UNDO,  TBSTATE_ENABLED, BTNS_BUTTON, {0}, 0, 0 }
+            };
+            SendMessageW(g_hwndStdBar, TB_ADDBUTTONSW, _countof(stdBtns), reinterpret_cast<LPARAM>(stdBtns));
+
+            g_hwndFmtBar = CreateWindowExW(0, TOOLBARCLASSNAMEW, nullptr,
+                WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST | CCS_NORESIZE | CCS_NOPARENTALIGN | CCS_NODIVIDER,
+                0, 0, 0, 0, g_hwndRebar, reinterpret_cast<HMENU>(3), GetModuleHandleW(nullptr), nullptr);
+            SendMessageW(g_hwndFmtBar, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+            SendMessageW(g_hwndFmtBar, WM_SETFONT, reinterpret_cast<WPARAM>(g_hUiFont), TRUE);
+            TBBUTTON fmtBtns[] = {
                 { I_IMAGENONE, ID_WP_BOLD,      TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"B") },
                 { I_IMAGENONE, ID_WP_ITALIC,    TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"I") },
                 { I_IMAGENONE, ID_WP_UNDERLINE, TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"U") },
+                { I_IMAGENONE, ID_WP_COLOR,     TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"Color") },
                 { 0,           0,               TBSTATE_ENABLED, BTNS_SEP,                      {0}, 0, 0 },
                 { I_IMAGENONE, ID_WP_ALIGN_L,   TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"Left") },
                 { I_IMAGENONE, ID_WP_ALIGN_C,   TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"Center") },
                 { I_IMAGENONE, ID_WP_ALIGN_R,   TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"Right") },
                 { I_IMAGENONE, ID_WP_BULLET,    TBSTATE_ENABLED, BTNS_AUTOSIZE | BTNS_SHOWTEXT, {0}, 0, reinterpret_cast<INT_PTR>(L"Bullets") }
             };
-            SendMessageW(g_hwndToolbar, TB_ADDBUTTONSW, _countof(btns), reinterpret_cast<LPARAM>(btns));
+            SendMessageW(g_hwndFmtBar, TB_ADDBUTTONSW, _countof(fmtBtns), reinterpret_cast<LPARAM>(fmtBtns));
 
-            g_hwndRich = CreateWindowExW(
-                WS_EX_CLIENTEDGE, MSFTEDIT_CLASS, L"",
+            g_hwndFontCombo = CreateWindowExW(0, L"COMBOBOX", nullptr,
+                WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | WS_VSCROLL,
+                0, 0, 155, 220, g_hwndRebar, reinterpret_cast<HMENU>(ID_WP_FONT_COMBO), GetModuleHandleW(nullptr), nullptr);
+            SendMessageW(g_hwndFontCombo, WM_SETFONT, reinterpret_cast<WPARAM>(g_hUiFont), TRUE);
+            const wchar_t* fonts[] = { L"Calibri", L"Times New Roman", L"Arial", L"Segoe UI", L"Tahoma", L"Consolas", L"Courier New", L"Georgia" };
+            for (const wchar_t* f : fonts) SendMessageW(g_hwndFontCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(f));
+            SendMessageW(g_hwndFontCombo, CB_SETCURSEL, 0, 0);
+
+            g_hwndSizeCombo = CreateWindowExW(0, L"COMBOBOX", nullptr,
+                WS_CHILD | WS_VISIBLE | CBS_DROPDOWN | WS_VSCROLL,
+                0, 0, 56, 220, g_hwndRebar, reinterpret_cast<HMENU>(ID_WP_SIZE_COMBO), GetModuleHandleW(nullptr), nullptr);
+            SendMessageW(g_hwndSizeCombo, WM_SETFONT, reinterpret_cast<WPARAM>(g_hUiFont), TRUE);
+            const wchar_t* sizes[] = { L"8", L"9", L"10", L"11", L"12", L"14", L"16", L"18", L"20", L"24", L"28", L"36", L"48", L"72" };
+            for (const wchar_t* s : sizes) SendMessageW(g_hwndSizeCombo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(s));
+            SendMessageW(g_hwndSizeCombo, CB_SELECTSTRING, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(L"11"));
+
+            REBARBANDINFOW rbbi{ sizeof(rbbi) };
+            rbbi.fMask = RBBIM_STYLE | RBBIM_CHILD | RBBIM_CHILDSIZE | RBBIM_SIZE;
+            rbbi.fStyle = RBBS_GRIPPERALWAYS;
+            rbbi.hwndChild = g_hwndStdBar;
+            rbbi.cxMinChild = 220;
+            rbbi.cyMinChild = 26;
+            rbbi.cx = 260;
+            SendMessageW(g_hwndRebar, RB_INSERTBANDW, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&rbbi));
+
+            rbbi.fStyle = RBBS_BREAK | RBBS_GRIPPERALWAYS;
+            rbbi.hwndChild = g_hwndFontCombo;
+            rbbi.cxMinChild = 155;
+            rbbi.cyMinChild = 24;
+            rbbi.cx = 165;
+            SendMessageW(g_hwndRebar, RB_INSERTBANDW, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&rbbi));
+
+            rbbi.fStyle = RBBS_GRIPPERALWAYS;
+            rbbi.hwndChild = g_hwndSizeCombo;
+            rbbi.cxMinChild = 56;
+            rbbi.cyMinChild = 24;
+            rbbi.cx = 64;
+            SendMessageW(g_hwndRebar, RB_INSERTBANDW, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&rbbi));
+
+            rbbi.fStyle = RBBS_GRIPPERALWAYS;
+            rbbi.hwndChild = g_hwndFmtBar;
+            rbbi.cxMinChild = 280;
+            rbbi.cyMinChild = 26;
+            rbbi.cx = 360;
+            SendMessageW(g_hwndRebar, RB_INSERTBANDW, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&rbbi));
+
+            g_hwndRuler = CreateWindowExW(0, L"PrismRulerClass", nullptr, WS_CHILD | WS_VISIBLE,
+                0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(4), GetModuleHandleW(nullptr), nullptr);
+            g_hwndRich = CreateWindowExW(WS_EX_CLIENTEDGE, MSFTEDIT_CLASS, L"",
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,
-                0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(2), GetModuleHandleW(nullptr), nullptr);
+                0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(5), GetModuleHandleW(nullptr), nullptr);
             SendMessageW(g_hwndRich, EM_SETEVENTMASK, 0, ENM_CHANGE);
 
             CHARFORMAT2W cf{};
             cf.cbSize = sizeof(cf);
             cf.dwMask = CFM_FACE | CFM_SIZE;
             cf.yHeight = 220;
-            wcscpy_s(cf.szFaceName, (g_era <= ShellEra::LunaXP) ? L"Times New Roman" : L"Calibri");
+            wcscpy_s(cf.szFaceName, L"Calibri");
             SendMessageW(g_hwndRich, EM_SETCHARFORMAT, SCF_DEFAULT, reinterpret_cast<LPARAM>(&cf));
 
-            g_hwndStatus = CreateWindowExW(
-                0, STATUSCLASSNAMEW, nullptr,
+            g_hwndStatus = CreateWindowExW(0, STATUSCLASSNAMEW, nullptr,
                 WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
-                0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(3), GetModuleHandleW(nullptr), nullptr);
+                0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(6), GetModuleHandleW(nullptr), nullptr);
 
-            ResizeWpLayout();
+            ApplyWpEra(g_era);
             UpdateWpTitle();
-            UpdateWordCount();
             return 0;
         }
         case WM_SIZE:
@@ -247,12 +432,36 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             SetFocus(g_hwndRich);
             return 0;
         case WM_COMMAND: {
-            if (HIWORD(wParam) == EN_CHANGE && reinterpret_cast<HWND>(lParam) == g_hwndRich) {
+            int id = LOWORD(wParam);
+            int code = HIWORD(wParam);
+            if (code == EN_CHANGE && reinterpret_cast<HWND>(lParam) == g_hwndRich) {
                 if (!g_dirty) { g_dirty = true; UpdateWpTitle(); }
                 UpdateWordCount();
                 return 0;
             }
-            switch (LOWORD(wParam)) {
+            if (id == ID_WP_FONT_COMBO && code == CBN_SELCHANGE) {
+                LRESULT idx = SendMessageW(g_hwndFontCombo, CB_GETCURSEL, 0, 0);
+                wchar_t face[64] = {};
+                SendMessageW(g_hwndFontCombo, CB_GETLBTEXT, idx, reinterpret_cast<LPARAM>(face));
+                ApplyFontName(face);
+                return 0;
+            }
+            if (id == ID_WP_SIZE_COMBO && (code == CBN_SELCHANGE || code == CBN_EDITCHANGE)) {
+                wchar_t num[16] = {};
+                if (code == CBN_SELCHANGE) {
+                    LRESULT idx = SendMessageW(g_hwndSizeCombo, CB_GETCURSEL, 0, 0);
+                    SendMessageW(g_hwndSizeCombo, CB_GETLBTEXT, idx, reinterpret_cast<LPARAM>(num));
+                } else {
+                    GetWindowTextW(g_hwndSizeCombo, num, 16);
+                }
+                ApplyFontSizePt(_wtoi(num));
+                return 0;
+            }
+            if (id >= ID_WP_ERA_2000 && id <= ID_WP_ERA_10) {
+                ApplyWpEra(static_cast<ShellEra>(id - ID_WP_ERA_2000));
+                return 0;
+            }
+            switch (id) {
                 case ID_WP_NEW:
                     SetWindowTextW(g_hwndRich, L"");
                     g_filePath.clear();
@@ -273,18 +482,24 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     break;
                 }
                 case ID_WP_SAVE: SaveRichFile(false); break;
+                case ID_WP_SAVEAS: SaveRichFile(true); break;
                 case ID_WP_EXIT: PostMessageW(hwnd, WM_CLOSE, 0, 0); break;
+                case ID_WP_UNDO: SendMessageW(g_hwndRich, WM_UNDO, 0, 0); break;
+                case ID_WP_CUT: SendMessageW(g_hwndRich, WM_CUT, 0, 0); break;
+                case ID_WP_COPY: SendMessageW(g_hwndRich, WM_COPY, 0, 0); break;
+                case ID_WP_PASTE: SendMessageW(g_hwndRich, WM_PASTE, 0, 0); break;
                 case ID_WP_BOLD: ToggleCharFormat(CFM_BOLD, CFE_BOLD); break;
                 case ID_WP_ITALIC: ToggleCharFormat(CFM_ITALIC, CFE_ITALIC); break;
                 case ID_WP_UNDERLINE: ToggleCharFormat(CFM_UNDERLINE, CFE_UNDERLINE); break;
+                case ID_WP_COLOR: PickTextColor(); break;
                 case ID_WP_ALIGN_L: SetParaAlign(PFA_LEFT); break;
                 case ID_WP_ALIGN_C: SetParaAlign(PFA_CENTER); break;
                 case ID_WP_ALIGN_R: SetParaAlign(PFA_RIGHT); break;
                 case ID_WP_BULLET: ToggleBullets(); break;
                 case ID_WP_ABOUT: {
-                    std::wstring msgText = L"Writer++\nDetected Shell Era: ";
+                    std::wstring msgText = L"Writer++\nActive Shell Era: ";
                     msgText += EraName(g_era);
-                    msgText += L"\n\nClean-room RichEdit50W editor with page-sheet layout & live word count.";
+                    msgText += L"\n\nClean-room RichEdit50W word processor with ReBar formatting, inch ruler & live word count.";
                     MessageBoxW(hwnd, msgText.c_str(), L"About Writer++", MB_ICONINFORMATION);
                     break;
                 }
@@ -292,6 +507,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         case WM_DESTROY:
+            if (g_hUiFont) DeleteObject(g_hUiFont);
             PostQuitMessage(0);
             return 0;
     }
@@ -299,10 +515,17 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 }
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) {
-    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES };
+    INITCOMMONCONTROLSEX icc{ sizeof(icc), ICC_BAR_CLASSES | ICC_COOL_CLASSES };
     InitCommonControlsEx(&icc);
     HMODULE hRichEdit = LoadLibraryW(L"msftedit.dll");
     g_era = DetectShellEra();
+
+    WNDCLASSEXW rwc{ sizeof(rwc) };
+    rwc.lpfnWndProc = RulerWndProc;
+    rwc.hInstance = hInst;
+    rwc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    rwc.lpszClassName = L"PrismRulerClass";
+    RegisterClassExW(&rwc);
 
     WNDCLASSEXW wc{ sizeof(wc) };
     wc.lpfnWndProc = WpWndProc;
@@ -314,7 +537,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Document - Writer++",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 960, 680,
+        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 980, 700,
         nullptr, BuildWpMenus(), hInst, nullptr);
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);

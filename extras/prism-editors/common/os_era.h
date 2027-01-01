@@ -4,12 +4,12 @@
 #include <string>
 
 enum class ShellEra {
-    Win2000 = 0, // Windows 2000 (5.0)
-    WinXP   = 1, // Windows XP (5.1 / 5.2)
-    WinVista= 2, // Windows Vista (6.0)
-    Win7    = 3, // Windows 7 (6.1)
-    Win8    = 4, // Windows 8 / 8.1 (6.2 / 6.3)
-    Win10   = 5  // Windows 10 / 11 (10.0)
+    Win2000  = 0,
+    WinXP    = 1,
+    WinVista = 2,
+    Win7     = 3,
+    Win8     = 4,
+    Win10    = 5
 };
 
 inline ShellEra DetectShellEra() {
