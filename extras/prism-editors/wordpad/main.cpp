@@ -6,6 +6,7 @@
 #include <richedit.h>
 #include <string>
 #include <vector>
+#include <algorithm>
 #include "../common/os_era.h"
 #include "../common/file_io.h"
 
@@ -26,7 +27,7 @@ void UpdateWpTitle() {
     std::wstring name = g_filePath.empty()
         ? L"Document"
         : (sep == std::wstring::npos ? g_filePath : g_filePath.substr(sep + 1));
-    std::wstring title = (g_dirty ? L"*" : L"") + name + L" - WordPad";
+    std::wstring title = (g_dirty ? L"*" : L"") + name + L" - Writer++";
     SetWindowTextW(g_hwndMain, title.c_str());
 }
 
@@ -153,7 +154,7 @@ void ResizeWpLayout() {
     int clientW = rc.right - rc.left;
     int clientH = rc.bottom - rc.top;
     if (g_era >= ShellEra::AeroWin7 && clientW > 760) {
-        int pageW = min(820, clientW - 64);
+        int pageW = std::min<int>(820, clientW - 64);
         int leftX = (clientW - pageW) / 2;
         MoveWindow(g_hwndRich, leftX, topH + 10, pageW, clientH - topH - botH - 18, TRUE);
     } else {
@@ -182,7 +183,7 @@ HMENU BuildWpMenus() {
     AppendMenuW(hFmt, MF_STRING, ID_WP_BULLET, L"Toggle &Bullets");
 
     HMENU hHelp = CreatePopupMenu();
-    AppendMenuW(hHelp, MF_STRING, ID_WP_ABOUT, L"&About WordPad");
+    AppendMenuW(hHelp, MF_STRING, ID_WP_ABOUT, L"&About Writer++");
 
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hFile), L"&File");
     AppendMenuW(hMenu, MF_POPUP, reinterpret_cast<UINT_PTR>(hFmt), L"F&ormat");
@@ -281,10 +282,10 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 case ID_WP_ALIGN_R: SetParaAlign(PFA_RIGHT); break;
                 case ID_WP_BULLET: ToggleBullets(); break;
                 case ID_WP_ABOUT: {
-                    std::wstring msgText = L"PrismShell WordPad\nDetected Shell Era: ";
+                    std::wstring msgText = L"Writer++\nDetected Shell Era: ";
                     msgText += EraName(g_era);
                     msgText += L"\n\nClean-room RichEdit50W editor with page-sheet layout & live word count.";
-                    MessageBoxW(hwnd, msgText.c_str(), L"About WordPad", MB_ICONINFORMATION);
+                    MessageBoxW(hwnd, msgText.c_str(), L"About Writer++", MB_ICONINFORMATION);
                     break;
                 }
             }
@@ -312,7 +313,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     wc.lpszClassName = L"PrismWordPadClass";
     RegisterClassExW(&wc);
 
-    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Document - WordPad",
+    HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Document - Writer++",
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 960, 680,
         nullptr, BuildWpMenus(), hInst, nullptr);
     ShowWindow(hwnd, nCmdShow);

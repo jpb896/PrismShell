@@ -1,5 +1,7 @@
 #pragma once
 #include <windows.h>
+#include <cwctype>
+#include <string>
 
 enum class ShellEra {
     Classic2K,   // Windows 2000 (5.0)
@@ -9,10 +11,28 @@ enum class ShellEra {
 };
 
 inline ShellEra DetectShellEra() {
+    // 1. Check win4wine shell env vars or WINEPREFIX name (e.g. win7, xp, win2k, reactos)
+    const wchar_t* vars[] = { L"W4W_SHELL", L"WIN4WINE_SHELL", L"WINEPREFIX" };
+    for (const wchar_t* var : vars) {
+        wchar_t buf[512] = {};
+        if (GetEnvironmentVariableW(var, buf, 512) > 0) {
+            std::wstring val(buf);
+            for (auto& ch : val) ch = towlower(ch);
+            if (val.find(L"win2k") != std::wstring::npos || val.find(L"2000") != std::wstring::npos)
+                return ShellEra::Classic2K;
+            if (val.find(L"xp") != std::wstring::npos || val.find(L"reactos") != std::wstring::npos)
+                return ShellEra::LunaXP;
+            if (val.find(L"win7") != std::wstring::npos || val.find(L"vista") != std::wstring::npos)
+                return ShellEra::AeroWin7;
+            if (val.find(L"win10") != std::wstring::npos || val.find(L"win11") != std::wstring::npos)
+                return ShellEra::ModernWin10;
+        }
+    }
+
+    // 2. Fallback to RtlGetVersion()
     using RtlGetVersionFn = LONG(WINAPI*)(OSVERSIONINFOW*);
     OSVERSIONINFOW osvi{};
     osvi.dwOSVersionInfoSize = sizeof(osvi);
-
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     if (ntdll) {
         auto fn = reinterpret_cast<RtlGetVersionFn>(GetProcAddress(ntdll, "RtlGetVersion"));
