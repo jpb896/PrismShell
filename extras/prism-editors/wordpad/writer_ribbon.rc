@@ -37,6 +37,16 @@ END
 
 STRINGTABLE 
 BEGIN
+    cmdUndo_LabelTitle_RESID L"Undo" /* LabelTitle cmdUndo_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdRedo_LabelTitle_RESID L"Redo" /* LabelTitle cmdRedo_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
     cmdPaste_LabelTitle_RESID L"Paste" /* LabelTitle cmdPaste_LabelTitle_RESID: (null) */
 END
 
@@ -52,27 +62,32 @@ END
 
 STRINGTABLE 
 BEGIN
-    cmdBold_LabelTitle_RESID L"Bold" /* LabelTitle cmdBold_LabelTitle_RESID: (null) */
+    cmdRichFont_LabelTitle_RESID L"Font" /* LabelTitle cmdRichFont_LabelTitle_RESID: (null) */
 END
 
 STRINGTABLE 
 BEGIN
-    cmdItalic_LabelTitle_RESID L"Italic" /* LabelTitle cmdItalic_LabelTitle_RESID: (null) */
+    cmdIndentDec_LabelTitle_RESID L"Decrease Indent" /* LabelTitle cmdIndentDec_LabelTitle_RESID: (null) */
 END
 
 STRINGTABLE 
 BEGIN
-    cmdUnderline_LabelTitle_RESID L"Underline" /* LabelTitle cmdUnderline_LabelTitle_RESID: (null) */
+    cmdIndentInc_LabelTitle_RESID L"Increase Indent" /* LabelTitle cmdIndentInc_LabelTitle_RESID: (null) */
 END
 
 STRINGTABLE 
 BEGIN
-    cmdColor_LabelTitle_RESID L"Text Color" /* LabelTitle cmdColor_LabelTitle_RESID: (null) */
+    cmdBullets_LabelTitle_RESID L"Start a list" /* LabelTitle cmdBullets_LabelTitle_RESID: (null) */
 END
 
 STRINGTABLE 
 BEGIN
-    cmdAlignLeft_LabelTitle_RESID L"Align Left" /* LabelTitle cmdAlignLeft_LabelTitle_RESID: (null) */
+    cmdLineSpacing_LabelTitle_RESID L"Line spacing" /* LabelTitle cmdLineSpacing_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdAlignLeft_LabelTitle_RESID L"Align text left" /* LabelTitle cmdAlignLeft_LabelTitle_RESID: (null) */
 END
 
 STRINGTABLE 
@@ -82,22 +97,57 @@ END
 
 STRINGTABLE 
 BEGIN
-    cmdAlignRight_LabelTitle_RESID L"Align Right" /* LabelTitle cmdAlignRight_LabelTitle_RESID: (null) */
+    cmdAlignRight_LabelTitle_RESID L"Align text right" /* LabelTitle cmdAlignRight_LabelTitle_RESID: (null) */
 END
 
 STRINGTABLE 
 BEGIN
-    cmdBullets_LabelTitle_RESID L"Bullets" /* LabelTitle cmdBullets_LabelTitle_RESID: (null) */
+    cmdJustify_LabelTitle_RESID L"Justify" /* LabelTitle cmdJustify_LabelTitle_RESID: (null) */
 END
 
 STRINGTABLE 
 BEGIN
-    cmdZoomIn_LabelTitle_RESID L"Zoom In" /* LabelTitle cmdZoomIn_LabelTitle_RESID: (null) */
+    cmdPicture_LabelTitle_RESID L"Picture" /* LabelTitle cmdPicture_LabelTitle_RESID: (null) */
 END
 
 STRINGTABLE 
 BEGIN
-    cmdZoomOut_LabelTitle_RESID L"Zoom Out" /* LabelTitle cmdZoomOut_LabelTitle_RESID: (null) */
+    cmdPaint_LabelTitle_RESID L"Paint drawing" /* LabelTitle cmdPaint_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdDateTime_LabelTitle_RESID L"Date and time" /* LabelTitle cmdDateTime_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdObject_LabelTitle_RESID L"Insert object" /* LabelTitle cmdObject_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdFind_LabelTitle_RESID L"Find" /* LabelTitle cmdFind_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdReplace_LabelTitle_RESID L"Replace" /* LabelTitle cmdReplace_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdSelectAll_LabelTitle_RESID L"Select all" /* LabelTitle cmdSelectAll_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdZoomIn_LabelTitle_RESID L"Zoom in" /* LabelTitle cmdZoomIn_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdZoomOut_LabelTitle_RESID L"Zoom out" /* LabelTitle cmdZoomOut_LabelTitle_RESID: (null) */
 END
 
 STRINGTABLE 
@@ -132,6 +182,16 @@ END
 
 STRINGTABLE 
 BEGIN
+    cmdGrpInsert_LabelTitle_RESID L"Insert" /* LabelTitle cmdGrpInsert_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
+    cmdGrpEditing_LabelTitle_RESID L"Editing" /* LabelTitle cmdGrpEditing_LabelTitle_RESID: (null) */
+END
+
+STRINGTABLE 
+BEGIN
     cmdGrpZoom_LabelTitle_RESID L"Zoom" /* LabelTitle cmdGrpZoom_LabelTitle_RESID: (null) */
 END
 
@@ -140,6 +200,5 @@ BEGIN
     InternalCmd2_LabelTitle_RESID L"Label:InternalCmd2" /* LabelTitle InternalCmd2_LabelTitle_RESID: (null) */
 END
 
-APPLICATION_RIBBON    UIFILE    "wordpad/writer_ribbon.bml"
-
+APPLICATION_RIBBON    UIFILE    "wordpad//writer_ribbon.bml"
 

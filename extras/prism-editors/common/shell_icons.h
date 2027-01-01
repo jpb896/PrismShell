@@ -12,7 +12,21 @@ inline HICON LoadSystemIcon(const wchar_t* dll, int index, bool largeIcon) {
     return nullptr;
 }
 
-inline void ApplyWindowShellIcons(HWND hwnd, int shell32Index) {
+inline void ApplyWindowShellIcons(HWND hwnd, int shell32Index, const wchar_t* customExe = nullptr, int customResId = 1) {
+    if (customExe) {
+        HMODULE hMod = LoadLibraryExW(customExe, nullptr, LOAD_LIBRARY_AS_DATAFILE);
+        if (hMod) {
+            HICON hBig = static_cast<HICON>(LoadImageW(hMod, MAKEINTRESOURCEW(customResId), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
+            HICON hSmall = static_cast<HICON>(LoadImageW(hMod, MAKEINTRESOURCEW(customResId), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
+            if (hBig && hSmall) {
+                SendMessageW(hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(hBig));
+                SendMessageW(hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(hSmall));
+                FreeLibrary(hMod);
+                return;
+            }
+            FreeLibrary(hMod);
+        }
+    }
     HICON hBig = LoadSystemIcon(L"shell32.dll", shell32Index, true);
     HICON hSmall = LoadSystemIcon(L"shell32.dll", shell32Index, false);
     if (!hBig) hBig = LoadIconW(nullptr, IDI_APPLICATION);
@@ -34,3 +48,4 @@ inline HIMAGELIST CreateWriterToolbarImageList() {
     }
     return himl;
 }
+

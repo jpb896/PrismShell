@@ -7,25 +7,37 @@
     <Command Name="cmdSaveAs" Id="104" LabelTitle="Save As" />
     <Command Name="cmdExit" Id="106" LabelTitle="Exit" />
     <Command Name="cmdAbout" Id="701" LabelTitle="About Writer++" />
+    <Command Name="cmdUndo" Id="201" LabelTitle="Undo" />
+    <Command Name="cmdRedo" Id="205" LabelTitle="Redo" />
     <Command Name="cmdPaste" Id="204" LabelTitle="Paste" />
     <Command Name="cmdCut" Id="202" LabelTitle="Cut" />
     <Command Name="cmdCopy" Id="203" LabelTitle="Copy" />
-    <Command Name="cmdBold" Id="301" LabelTitle="Bold" />
-    <Command Name="cmdItalic" Id="302" LabelTitle="Italic" />
-    <Command Name="cmdUnderline" Id="303" LabelTitle="Underline" />
-    <Command Name="cmdColor" Id="304" LabelTitle="Text Color" />
-    <Command Name="cmdAlignLeft" Id="401" LabelTitle="Align Left" />
+    <Command Name="cmdRichFont" Id="310" LabelTitle="Font" />
+    <Command Name="cmdIndentDec" Id="405" LabelTitle="Decrease Indent" />
+    <Command Name="cmdIndentInc" Id="406" LabelTitle="Increase Indent" />
+    <Command Name="cmdBullets" Id="404" LabelTitle="Start a list" />
+    <Command Name="cmdLineSpacing" Id="407" LabelTitle="Line spacing" />
+    <Command Name="cmdAlignLeft" Id="401" LabelTitle="Align text left" />
     <Command Name="cmdAlignCenter" Id="402" LabelTitle="Center" />
-    <Command Name="cmdAlignRight" Id="403" LabelTitle="Align Right" />
-    <Command Name="cmdBullets" Id="404" LabelTitle="Bullets" />
-    <Command Name="cmdZoomIn" Id="650" LabelTitle="Zoom In" />
-    <Command Name="cmdZoomOut" Id="651" LabelTitle="Zoom Out" />
+    <Command Name="cmdAlignRight" Id="403" LabelTitle="Align text right" />
+    <Command Name="cmdJustify" Id="408" LabelTitle="Justify" />
+    <Command Name="cmdPicture" Id="420" LabelTitle="Picture" />
+    <Command Name="cmdPaint" Id="421" LabelTitle="Paint drawing" />
+    <Command Name="cmdDateTime" Id="422" LabelTitle="Date and time" />
+    <Command Name="cmdObject" Id="423" LabelTitle="Insert object" />
+    <Command Name="cmdFind" Id="430" LabelTitle="Find" />
+    <Command Name="cmdReplace" Id="431" LabelTitle="Replace" />
+    <Command Name="cmdSelectAll" Id="432" LabelTitle="Select all" />
+    <Command Name="cmdZoomIn" Id="650" LabelTitle="Zoom in" />
+    <Command Name="cmdZoomOut" Id="651" LabelTitle="Zoom out" />
     <Command Name="cmdZoom100" Id="652" LabelTitle="100%" />
     <Command Name="cmdTabHome" Id="801" LabelTitle="Home" />
     <Command Name="cmdTabView" Id="802" LabelTitle="View" />
     <Command Name="cmdGrpClipboard" Id="810" LabelTitle="Clipboard" />
     <Command Name="cmdGrpFont" Id="811" LabelTitle="Font" />
     <Command Name="cmdGrpParagraph" Id="812" LabelTitle="Paragraph" />
+    <Command Name="cmdGrpInsert" Id="814" LabelTitle="Insert" />
+    <Command Name="cmdGrpEditing" Id="815" LabelTitle="Editing" />
     <Command Name="cmdGrpZoom" Id="813" LabelTitle="Zoom" />
   </Application.Commands>
   <Application.Views>
@@ -48,27 +60,41 @@
         <QuickAccessToolbar>
           <QuickAccessToolbar.ApplicationDefaults>
             <Button CommandName="cmdSave" />
+            <Button CommandName="cmdUndo" />
+            <Button CommandName="cmdRedo" />
           </QuickAccessToolbar.ApplicationDefaults>
         </QuickAccessToolbar>
       </Ribbon.QuickAccessToolbar>
       <Ribbon.Tabs>
         <Tab CommandName="cmdTabHome">
-          <Group CommandName="cmdGrpClipboard" SizeDefinition="ThreeButtons">
+          <Group CommandName="cmdGrpClipboard" SizeDefinition="ThreeButtons-OneBigAndTwoSmall">
             <Button CommandName="cmdPaste" />
             <Button CommandName="cmdCut" />
             <Button CommandName="cmdCopy" />
           </Group>
-          <Group CommandName="cmdGrpFont" SizeDefinition="FourButtons">
-            <ToggleButton CommandName="cmdBold" />
-            <ToggleButton CommandName="cmdItalic" />
-            <ToggleButton CommandName="cmdUnderline" />
-            <Button CommandName="cmdColor" />
+          <Group CommandName="cmdGrpFont" SizeDefinition="OneFontControl">
+            <FontControl CommandName="cmdRichFont" FontType="RichFont" />
           </Group>
-          <Group CommandName="cmdGrpParagraph" SizeDefinition="FourButtons">
+          <Group CommandName="cmdGrpParagraph" SizeDefinition="EightButtons">
+            <Button CommandName="cmdIndentDec" />
+            <Button CommandName="cmdIndentInc" />
+            <Button CommandName="cmdBullets" />
+            <Button CommandName="cmdLineSpacing" />
             <Button CommandName="cmdAlignLeft" />
             <Button CommandName="cmdAlignCenter" />
             <Button CommandName="cmdAlignRight" />
-            <Button CommandName="cmdBullets" />
+            <Button CommandName="cmdJustify" />
+          </Group>
+          <Group CommandName="cmdGrpInsert" SizeDefinition="FourButtons">
+            <Button CommandName="cmdPicture" />
+            <Button CommandName="cmdPaint" />
+            <Button CommandName="cmdDateTime" />
+            <Button CommandName="cmdObject" />
+          </Group>
+          <Group CommandName="cmdGrpEditing" SizeDefinition="ThreeButtons">
+            <Button CommandName="cmdFind" />
+            <Button CommandName="cmdReplace" />
+            <Button CommandName="cmdSelectAll" />
           </Group>
         </Tab>
         <Tab CommandName="cmdTabView">
@@ -82,4 +108,3 @@
     </Ribbon>
   </Application.Views>
 </Application>
-

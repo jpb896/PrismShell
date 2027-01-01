@@ -4,6 +4,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <richedit.h>
+#include <dwmapi.h>
 #include <algorithm>
 #include <string>
 #include <vector>
@@ -511,7 +512,7 @@ LRESULT CALLBACK WpWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             rbbi.cx = 360;
             SendMessageW(g_hwndRebar, RB_INSERTBANDW, static_cast<WPARAM>(-1), reinterpret_cast<LPARAM>(&rbbi));
 
-            bool hasNativeRibbon = (g_era >= ShellEra::Win7) && g_nativeRibbon.TryInit(hwnd, GetModuleHandleW(nullptr));
+            bool hasNativeRibbon = (g_era >= ShellEra::Win7) && g_nativeRibbon.TryInit(hwnd, g_hwndRich, GetModuleHandleW(nullptr));
             if (!hasNativeRibbon) {
                 g_ribbon.Create(hwnd, GetModuleHandleW(nullptr), g_era, g_hwndFontCombo, g_hwndSizeCombo);
             }
@@ -662,7 +663,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
 
     g_hClassicMenu = BuildWpMenus();
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Document - Writer++",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 980, 700,
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 980, 700,
         nullptr, g_hClassicMenu, hInst, nullptr);
     ShowWindow(hwnd, nCmdShow);
     UpdateWindow(hwnd);
@@ -694,5 +695,8 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR lpCmdLine, int nCmdShow) 
     if (hRichEdit) FreeLibrary(hRichEdit);
     return static_cast<int>(msg.wParam);
 }
+
+
+
 
 
