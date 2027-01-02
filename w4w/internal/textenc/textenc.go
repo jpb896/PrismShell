@@ -6,12 +6,9 @@ package textenc
 
 import (
 	"bytes"
-	_ "embed"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
-	"sync"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -26,98 +23,45 @@ func Latin1(data []byte) string {
 	return b.String()
 }
 
-// cp1252High is what bytes 0x80-0x9f are in cp1252; the other bytes are the
-// same as in latin-1. U+FFFD stands for an undefined byte.
-var cp1252High = []rune("€\ufffd‚ƒ„…†‡ˆ‰Š‹Œ\ufffdŽ\ufffd\ufffd‘’“”•–—˜™š›œ\ufffdžŸ")
-
-func cp1252Rune(c byte) rune {
-	if c >= 0x80 && c <= 0x9f {
-		return cp1252High[c-0x80]
-	}
-	return rune(c)
-}
-
 // CP1252 is bytes.decode('cp1252', 'replace').
 func CP1252(data []byte) string {
 	var b strings.Builder
 	for _, c := range data {
-		b.WriteRune(cp1252Rune(c))
+		if r := cp1252Table[c]; r >= 0 {
+			b.WriteRune(r)
+		} else {
+			b.WriteRune(utf8.RuneError)
+		}
 	}
 	return b.String()
 }
 
-// cp932.txt is the double-byte part of Python's cp932 codec: a line for each
-// lead byte (0x81-0x9f, 0xe0-0xfc) with the characters of the trail bytes
-// 0x40-0xfc, U+FFFD where unmapped.
-//
-//go:embed cp932.txt
-var cp932Text string
+var cp932Row [256]int
 
-var cp932Rows = sync.OnceValue(func() (rows [][]rune) {
-	for line := range strings.Lines(cp932Text) {
-		rows = append(rows, []rune(line))
+func init() {
+	for i := range cp932Row {
+		cp932Row[i] = -1
 	}
-	return rows
-})
-
-// cp932Rune decodes the character DATA starts with, and says how many bytes
-// it takes. Bytes that are no character give U+FFFD and 1.
-func cp932Rune(data []byte) (rune, int) {
-	c := data[0]
-	switch {
-	case c <= 0x80:
-		return rune(c), 1
-	case c == 0xa0:
-		return 0xf8f0, 1
-	case c > 0xa0 && c < 0xe0: // half-width katakana
-		return 0xff61 + rune(c-0xa1), 1
-	case c >= 0xfd:
-		return 0xf8f1 + rune(c-0xfd), 1
+	for i, c := range cp932Leads {
+		cp932Row[c] = i
 	}
-	row := int(c) - 0x81
-	if c >= 0xe0 {
-		row -= 0x40
-	}
-	if len(data) > 1 && data[1] >= 0x40 && data[1] <= 0xfc {
-		if r := cp932Rows()[row][data[1]-0x40]; r != utf8.RuneError {
-			return r, 2
-		}
-	}
-	return utf8.RuneError, 1
 }
 
 // CP932 is bytes.decode('cp932', 'replace'): a byte that does not start a
 // character is replaced, and the decoding goes on at the next byte.
 func CP932(data []byte) string {
 	var b strings.Builder
-	for len(data) > 0 {
-		r, size := cp932Rune(data)
-		b.WriteRune(r)
-		data = data[size:]
-	}
-	return b.String()
-}
-
-// GBK is bytes.decode('gbk', 'replace'), with Windows code page 936's euro
-// sign at 0x80: a byte that does not start a character is replaced, and the
-// decoding goes on at the next byte.
-func GBK(data []byte) string {
-	var b strings.Builder
 	for i := 0; i < len(data); {
 		c := data[i]
-		if c < 0x80 {
-			b.WriteByte(c)
+		if r := cp932Single[c]; r >= 0 {
+			b.WriteRune(r)
 			i++
 			continue
 		}
-		if c == 0x80 {
-			b.WriteRune('€')
-			i++
-			continue
-		}
-		if c <= 0xfe && i+1 < len(data) {
-			if t := data[i+1]; t >= 0x40 && t <= 0xfe {
-				if r := gbkPairs[c-0x81][t-0x40]; r != 0 {
+		if row := cp932Row[c]; row >= 0 && i+1 < len(data) {
+			t := data[i+1]
+			if t >= 0x40 && t <= 0xfc {
+				if r := cp932Pairs[row][t-0x40]; r != 0 {
 					b.WriteRune(rune(r))
 					i += 2
 					continue
@@ -393,16 +337,25 @@ func Universal(s string) string {
 func CP932Strict(data []byte) string {
 	var b strings.Builder
 	for i := 0; i < len(data); {
-		r, size := cp932Rune(data[i:])
-		if r == utf8.RuneError {
-			reason := "illegal multibyte sequence"
-			if i+1 == len(data) {
-				reason = "incomplete multibyte sequence"
-			}
-			panic(&DecodeError{"cp932", i, i + 1, reason})
+		c := data[i]
+		if r := cp932Single[c]; r >= 0 {
+			b.WriteRune(r)
+			i++
+			continue
 		}
-		b.WriteRune(r)
-		i += size
+		reason := "illegal multibyte sequence"
+		if row := cp932Row[c]; row >= 0 {
+			if i+1 >= len(data) {
+				reason = "incomplete multibyte sequence"
+			} else if t := data[i+1]; t >= 0x40 && t <= 0xfc {
+				if r := cp932Pairs[row][t-0x40]; r != 0 {
+					b.WriteRune(rune(r))
+					i += 2
+					continue
+				}
+			}
+		}
+		panic(&DecodeError{"cp932", i, i + 1, reason})
 	}
 	return b.String()
 }
@@ -412,23 +365,11 @@ func CP932Strict(data []byte) string {
 func CP1252Strict(data []byte) string {
 	var b strings.Builder
 	for i, c := range data {
-		r := cp1252Rune(c)
-		if r == utf8.RuneError {
+		r := cp1252Table[c]
+		if r < 0 {
 			panic(&DecodeError{"charmap", i, i + 1, "character maps to <undefined>"})
 		}
 		b.WriteRune(r)
 	}
 	return b.String()
-}
-
-var lineEnd = regexp.MustCompile(`\r\n|[\n\r\v\f\x1c-\x1e\x{85}\x{2028}\x{2029}]`)
-
-// Lines are the lines of TEXT without their ends. Besides newlines, a form
-// feed and Unicode's separators end a line.
-func Lines(text string) []string {
-	lines := lineEnd.Split(text, -1)
-	if last := len(lines) - 1; lines[last] == "" {
-		lines = lines[:last]
-	}
-	return lines
 }
