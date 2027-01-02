@@ -7,14 +7,11 @@
  * them with Shell_NotifyIcon and writes the user's clicks back as *.tray
  * files. Wakes only for D-Bus, X and directory events.
  *
- * Files (all atomically renamed in the IPC directory; why files:
- * docs/ipc-design.md):
+ * Files (all atomically renamed in the IPC directory):
  * - tray.tsv: "ID TAB status TAB tooltip" per shown item, status A (active)
  *   or N (needs attention); passive items are left out.
  *   XEmbed icons share the IDs; their menus are the applications' own.
  * - tray-ID.argb: W4I1 icon at the size the proxy asks for in tray-size.
- * - tray-ids.tsv: "ID TAB PID TAB Id TAB IconName" per StatusNotifierItem,
- *   so the proxy can attach a notification to the application's tray icon.
  * - menu-ID.tsv: "SEQ" then "depth TAB item TAB flags TAB label" per entry;
  *   flags are any of s (separator), d (disabled), c (checked), r (radio).
  * - from the proxy, *.tray: "activate ID X Y", "secondary ID X Y",
@@ -27,6 +24,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,9 +42,6 @@
 #include <xcb/damage.h>
 #include <xcb/shape.h>
 #include <xcb/xtest.h>
-
-#include "ipc-file.h"
-#include "ipc-host.h"
 
 #define WATCHER "org.kde.StatusNotifierWatcher"
 #define ITEM "org.kde.StatusNotifierItem"
@@ -86,7 +81,6 @@ struct item
     struct entry entry;
     char *key, *name, *path;
     unsigned serial, watch, subscription;
-    unsigned pid; /* the application process that owns the item */
     GVariant *props; /* a{sv} */
     int menu_seq;
     char *menu;
@@ -110,7 +104,6 @@ static struct
     GHashTable *items; /* key: struct item */
     unsigned ids, serials;
     GBytes *tsv;
-    GBytes *ids_tsv; /* last written tray-ids.tsv */
     GDBusConnection *bus;
     GMainLoop *loop;
     int changes; /* inotify */
@@ -118,8 +111,6 @@ static struct
     GPtrArray *theme_dirs;
     GHashTable *index; /* name: GArray of struct choice */
     struct xembed *xembed;
-    GPtrArray *harvested; /* items of a stale host, to register after takeover */
-    IpcHost claim; /* of the watcher's name */
 } host;
 
 struct choice
@@ -138,7 +129,23 @@ static char *ipc_path(const char *name)
 
 static void write_atomic(const char *name, const void *data, gsize length)
 {
-    ipc_write(host.ipc, name, "tmp-tray", data, length);
+    /* Path.with_suffix('.tmp-tray'): the extension replaced. */
+    const char *dot = strrchr(name, '.');
+    char *stem = dot ? g_strndup(name, dot - name) : g_strdup(name);
+    char *tmp_name = g_strconcat(stem, ".tmp-tray", NULL);
+    char *tmp = ipc_path(tmp_name), *path = ipc_path(name);
+    GError *error = NULL;
+    if (!g_file_set_contents_full(tmp, data, length, G_FILE_SET_CONTENTS_NONE, 0644, &error))
+    {
+        fprintf(stderr, "%s\n", error->message);
+        g_error_free(error);
+    }
+    else if (rename(tmp, path))
+        perror(path);
+    g_free(stem);
+    g_free(tmp_name);
+    g_free(tmp);
+    g_free(path);
 }
 
 static void unlink_ipc(const char *format, unsigned id)
@@ -167,6 +174,34 @@ static int icon_size(void)
     return size;
 }
 
+/* ' '.join(text.split())[:127]: whitespace runs become one space, at most 127 characters. */
+static char *one_line(const char *text)
+{
+    GString *out = g_string_new(NULL);
+    char *valid = g_utf8_make_valid(text ? text : "", -1);
+    int count = 0, space = 0;
+    for (const char *p = valid; *p && count < 127; p = g_utf8_next_char(p))
+    {
+        gunichar c = g_utf8_get_char(p);
+        if (g_unichar_isspace(c) || c == 0x1c || c == 0x1d || c == 0x1e || c == 0x1f || c == 0x85)
+        {
+            space = out->len > 0;
+            continue;
+        }
+        if (space)
+        {
+            g_string_append_c(out, ' ');
+            count++;
+            space = 0;
+            if (count >= 127) break;
+        }
+        g_string_append_unichar(out, c);
+        count++;
+    }
+    g_free(valid);
+    return g_string_free(out, FALSE);
+}
+
 /* dbusmenu marks access keys with _ (and __ for a literal _); Win32 uses &. */
 static char *mnemonic(const char *label)
 {
@@ -193,6 +228,61 @@ static char *mnemonic(const char *label)
     for (char *c = out->str; *c; c++)
         if (*c == '\t' || *c == '\n') *c = ' ';
     return g_string_free(out, FALSE);
+}
+
+/* A W4I1 image of size x size, the picture scaled to fit and centred. */
+static GBytes *pixbuf_bytes(GdkPixbuf *pixbuf, int size)
+{
+    GdkPixbuf *picture = g_object_ref(pixbuf), *with_alpha;
+    int width = gdk_pixbuf_get_width(pixbuf), height = gdk_pixbuf_get_height(pixbuf);
+    if (width != size || height != size)
+    {
+        double scale = (double)size / (width > height ? width : height);
+        int sw = (int)rint(width * scale), sh = (int)rint(height * scale);
+        GdkPixbuf *scaled, *canvas;
+        if (sw < 1) sw = 1;
+        if (sh < 1) sh = 1;
+        scaled = gdk_pixbuf_scale_simple(pixbuf, sw, sh, GDK_INTERP_HYPER);
+        canvas = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, size, size);
+        if (!scaled || !canvas)
+        {
+            if (scaled) g_object_unref(scaled);
+            if (canvas) g_object_unref(canvas);
+            g_object_unref(picture);
+            return NULL;
+        }
+        gdk_pixbuf_fill(canvas, 0);
+        gdk_pixbuf_copy_area(scaled, 0, 0, sw, sh, canvas, (size - sw) / 2, (size - sh) / 2);
+        g_object_unref(scaled);
+        g_object_unref(picture);
+        picture = canvas;
+    }
+    with_alpha = gdk_pixbuf_get_has_alpha(picture) ? g_object_ref(picture)
+                                                   : gdk_pixbuf_add_alpha(picture, FALSE, 0, 0, 0);
+    g_object_unref(picture);
+    if (!with_alpha) return NULL;
+    int stride = gdk_pixbuf_get_rowstride(with_alpha);
+    const guchar *data = gdk_pixbuf_read_pixels(with_alpha);
+    gsize length = 12 + (gsize)size * size * 4;
+    guchar *out = g_malloc(length), *o = out + 12;
+    guint32 side = GUINT32_TO_LE((guint32)size);
+    memcpy(out, "W4I1", 4);
+    memcpy(out + 4, &side, 4);
+    memcpy(out + 8, &side, 4);
+    for (int y = 0; y < size; y++)
+    {
+        const guchar *row = data + (gsize)y * stride;
+        /* W4I1 pixels are little-endian ARGB words: B, G, R, A in memory. */
+        for (int x = 0; x < size; x++, o += 4)
+        {
+            o[0] = row[x * 4 + 2];
+            o[1] = row[x * 4 + 1];
+            o[2] = row[x * 4];
+            o[3] = row[x * 4 + 3];
+        }
+    }
+    g_object_unref(with_alpha);
+    return g_bytes_new_take(out, length);
 }
 
 static void free_pixels(guchar *pixels, gpointer data)
@@ -304,30 +394,24 @@ static GdkPixbuf *theme_icon(const char *name, int size, const char *extra)
     }
     else
     {
-        char *plain = NULL;
-        if (g_str_has_suffix(name, "-symbolic"))
-            plain = g_strndup(name, strlen(name) - strlen("-symbolic"));
+        if (!host.index)
+        {
+            host.index = new_index();
+            for (guint i = 0; i < host.theme_dirs->len; i++) scan(host.theme_dirs->pdata[i], 0, 0, host.index);
+        }
         if (extra && *extra && g_file_test(extra, G_FILE_TEST_IS_DIR))
         {
             extra_index = new_index();
             scan(extra, 0, 0, extra_index);
             choices = g_hash_table_lookup(extra_index, name);
-            if ((!choices || !choices->len) && plain) choices = g_hash_table_lookup(extra_index, plain);
         }
-        /* The application's own theme comes first: a desktop's whole icon
-         * theme is large, and an item that brings its theme should not wait
-         * for it. */
-        if (!choices || !choices->len)
+        if (!choices || !choices->len) choices = g_hash_table_lookup(host.index, name);
+        if ((!choices || !choices->len) && g_str_has_suffix(name, "-symbolic"))
         {
-            if (!host.index)
-            {
-                host.index = new_index();
-                for (guint i = 0; i < host.theme_dirs->len; i++) scan(host.theme_dirs->pdata[i], 0, 0, host.index);
-            }
-            choices = g_hash_table_lookup(host.index, name);
-            if ((!choices || !choices->len) && plain) choices = g_hash_table_lookup(host.index, plain);
+            char *plain = g_strndup(name, strlen(name) - strlen("-symbolic"));
+            choices = g_hash_table_lookup(host.index, plain);
+            g_free(plain);
         }
-        g_free(plain);
         if (!choices || !choices->len)
         {
             if (extra_index) g_hash_table_destroy(extra_index);
@@ -382,7 +466,7 @@ static char *item_tooltip(struct item *item)
         GVariant *title = g_variant_get_child_value(tip, 2);
         if (g_variant_is_of_type(title, G_VARIANT_TYPE_STRING) && *g_variant_get_string(title, NULL))
             text = g_variant_get_string(title, NULL);
-        line = text ? one_line(text, 127) : NULL;
+        line = text ? one_line(text) : NULL;
         g_variant_unref(title);
         if (line)
         {
@@ -393,7 +477,7 @@ static char *item_tooltip(struct item *item)
     if (tip) g_variant_unref(tip);
     text = prop_string(item, "Title", "");
     if (!*text) text = prop_string(item, "Id", "");
-    return one_line(text, 127);
+    return one_line(text);
 }
 
 static GdkPixbuf *item_pixbuf(struct item *item, int size)
@@ -687,33 +771,14 @@ static void item_event(struct item *item, int seq, int id)
                            G_DBUS_CALL_FLAGS_NONE, 2000, NULL, ignore, NULL);
 }
 
-/* The process behind a bus name, for pairing a tray icon with the application
- * that sends notifications. 0 if the name has no owner any more. */
-static unsigned connection_pid(const char *name)
-{
-    GError *error = NULL;
-    GVariant *reply = g_dbus_connection_call_sync(host.bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-                                                  "org.freedesktop.DBus", "GetConnectionUnixProcessID",
-                                                  g_variant_new("(s)", name), G_VARIANT_TYPE("(u)"),
-                                                  G_DBUS_CALL_FLAGS_NONE, 1000, NULL, &error);
-    guint32 pid = 0;
-    if (reply)
-    {
-        g_variant_get(reply, "(u)", &pid);
-        g_variant_unref(reply);
-    }
-    else if (error) g_error_free(error);
-    return pid;
-}
-
 static struct item *item_new(const char *key, const char *name, const char *path)
-{    struct item *item = g_new0(struct item, 1);
+{
+    struct item *item = g_new0(struct item, 1);
     item->entry.id = next_id();
     item->key = g_strdup(key);
     item->name = g_strdup(name);
     item->path = g_strdup(path);
     item->serial = ++host.serials;
-    item->pid = connection_pid(name);
     g_hash_table_insert(host.items, item->key, item);
     item->watch = g_bus_watch_name_on_connection(host.bus, name, G_BUS_NAME_WATCHER_FLAGS_NONE, NULL, item_vanished,
                                                  pending_new(item), (GDestroyNotify)pending_free);
@@ -878,7 +943,7 @@ static void embedded_name(struct xembed *tray, struct embedded *icon)
             g_free(class_property);
         }
     }
-    line = one_line(title ? title : "", 127);
+    line = one_line(title ? title : "");
     g_free(title);
     if (!icon->title || strcmp(line, icon->title))
     {
@@ -1392,34 +1457,6 @@ static GBytes *entry_icon(struct entry *entry, int size)
     return bytes;
 }
 
-static void publish_ids(void)
-{
-    GPtrArray *entries = shown();
-    GString *text = g_string_new(NULL);
-    GBytes *bytes;
-    for (guint i = 0; i < entries->len; i++)
-    {
-        struct item *item;
-        char *id, *icon;
-        if (((struct entry *)entries->pdata[i])->embedded) continue;
-        item = entries->pdata[i];
-        id = one_line(prop_string(item, "Id", ""), 127);
-        icon = one_line(prop_string(item, "IconName", ""), 127);
-        g_string_append_printf(text, "%u\t%u\t%s\t%s\n", item->entry.id, item->pid, id, icon);
-        g_free(id);
-        g_free(icon);
-    }
-    g_ptr_array_free(entries, TRUE);
-    bytes = g_string_free_to_bytes(text);
-    if (!host.ids_tsv || !g_bytes_equal(bytes, host.ids_tsv))
-    {
-        write_atomic("tray-ids.tsv", g_bytes_get_data(bytes, NULL), g_bytes_get_size(bytes));
-        if (host.ids_tsv) g_bytes_unref(host.ids_tsv);
-        host.ids_tsv = bytes;
-    }
-    else g_bytes_unref(bytes);
-}
-
 static void publish(void)
 {
     int size = icon_size();
@@ -1455,7 +1492,6 @@ static void publish(void)
         host.tsv = tsv;
     }
     else g_bytes_unref(tsv);
-    publish_ids();
 }
 
 static void emit(const char *signal_name, GVariant *parameters)
@@ -1524,84 +1560,17 @@ static GVariant *get_property(GDBusConnection *bus, const char *sender, const ch
     return g_variant_new_int32(0);
 }
 
-/* ---- A stale tray host ----------------------------------------------------- */
-
-static GPtrArray *registered_items(void)
-{
-    GPtrArray *items = g_ptr_array_new_with_free_func(g_free);
-    GError *error = NULL;
-    GVariant *reply = g_dbus_connection_call_sync(host.bus, WATCHER, "/StatusNotifierWatcher",
-                                                  "org.freedesktop.DBus.Properties", "Get",
-                                                  g_variant_new("(ss)", WATCHER, "RegisteredStatusNotifierItems"),
-                                                  G_VARIANT_TYPE("(v)"), G_DBUS_CALL_FLAGS_NONE, 1000, NULL,
-                                                  &error);
-    if (reply)
-    {
-        GVariant *value = g_variant_get_child_value(reply, 0), *array = g_variant_get_variant(value);
-        if (array && g_variant_is_of_type(array, G_VARIANT_TYPE("as")))
-        {
-            gsize n = g_variant_n_children(array);
-            for (gsize i = 0; i < n; i++)
-            {
-                GVariant *child = g_variant_get_child_value(array, i);
-                const char *key = g_variant_get_string(child, NULL);
-                if (key && strchr(key, '/')) g_ptr_array_add(items, g_strdup(key));
-                g_variant_unref(child);
-            }
-        }
-        if (array) g_variant_unref(array);
-        g_variant_unref(value);
-        g_variant_unref(reply);
-    }
-    else
-    {
-        if (error)
-        {
-            fprintf(stderr, "registered items of the previous host: %s\n", error->message);
-            g_error_free(error);
-        }
-    }
-    return items;
-}
-
-/* Before the stale host goes. */
-static void list_harvest(void)
-{
-    host.harvested = registered_items();
-}
-
-static void harvest(void)
-{
-    if (!host.harvested) return;
-    for (guint i = 0; i < host.harvested->len; i++)
-    {
-        const char *key = host.harvested->pdata[i];
-        const char *slash = strchr(key, '/');
-        if (slash && slash != key)
-        {
-            char *service = g_strndup(key, slash - key);
-            if (!g_hash_table_contains(host.items, key)) item_new(key, service, slash);
-            g_free(service);
-        }
-    }
-    g_ptr_array_free(host.harvested, TRUE);
-    host.harvested = NULL;
-}
-
 static void acquired(GDBusConnection *bus, const char *name, gpointer data)
 {
     (void)bus, (void)name, (void)data;
-    ipc_host_acquired(&host.claim);
     emit("StatusNotifierHostRegistered", NULL);
     if (getenv("DISPLAY") && *getenv("DISPLAY") && !host.xembed) host.xembed = xembed_new();
-    harvest();
     publish();
 }
 
 static void lost(GDBusConnection *bus, const char *name, gpointer data)
 {
     (void)bus, (void)name, (void)data;
-    if (ipc_host_waiting(&host.claim)) return;
     /* Another watcher (a desktop's own tray) already serves this login. */
     fprintf(stderr, "another StatusNotifierWatcher owns the name; exiting\n");
     g_main_loop_quit(host.loop);
@@ -1758,7 +1727,6 @@ int main(int argc, char **argv)
     GError *error = NULL;
     GDBusNodeInfo *node;
     char *host_name, *tsv;
-    GBusNameOwnerFlags flags;
     for (int i = 1; i < argc; i++)
     {
         if (!strcmp(argv[i], "--ipc") && i + 1 < argc) host.ipc = argv[++i];
@@ -1795,10 +1763,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "%s\n", error->message);
         return 1;
     }
-    host.claim = (IpcHost){.kind = "tray host", .others = "StatusNotifierWatcher", .name = WATCHER, .ipc = host.ipc,
-                           .bus = host.bus, .loop = host.loop, .harvest = list_harvest};
-    if (!ipc_host_claim(&host.claim, &flags)) return 0;
-    g_bus_own_name_on_connection(host.bus, WATCHER, flags, acquired, lost, NULL, NULL);
+    g_bus_own_name_on_connection(host.bus, WATCHER, G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE, acquired, lost, NULL, NULL);
     host_name = g_strdup_printf("org.kde.StatusNotifierHost-%d", (int)getpid());
     g_bus_own_name_on_connection(host.bus, host_name, G_BUS_NAME_OWNER_FLAGS_NONE, NULL, NULL, NULL, NULL);
     g_free(host_name);
@@ -1814,9 +1779,6 @@ int main(int argc, char **argv)
     g_main_loop_run(host.loop);
     if (host.xembed) xembed_close(host.xembed);
     tsv = ipc_path("tray.tsv");
-    unlink(tsv);
-    g_free(tsv);
-    tsv = ipc_path("tray-ids.tsv");
     unlink(tsv);
     g_free(tsv);
     g_dbus_node_info_unref(node);
