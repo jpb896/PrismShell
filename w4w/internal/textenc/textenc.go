@@ -373,3 +373,13 @@ func CP1252Strict(data []byte) string {
 	}
 	return b.String()
 }
+
+// Lines splits text on CRLF or LF without a trailing empty line.
+func Lines(text string) []string {
+text = strings.ReplaceAll(text, "\r\n", "\n")
+lines := strings.Split(text, "\n")
+if last := len(lines) - 1; lines[last] == "" {
+lines = lines[:last]
+}
+return lines
+}
