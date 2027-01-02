@@ -48,7 +48,7 @@ void xwin_show(Display *d, Window window, cairo_surface_t *surface)
     XFlush(d);
 }
 
-int xwin_ignore_error(Display *d, XErrorEvent *event)
+static int ignore_error(Display *d, XErrorEvent *event)
 {
     (void)d;
     (void)event;
@@ -68,7 +68,7 @@ void xwin_set_root_background(Display *d, cairo_surface_t *surface)
             Success && previous && type == XA_PIXMAP && format == 32 && count == 1) {
         /* Its owner's resources, unless they are gone already (not an error then). */
         XSync(d, False);
-        int (*handler)(Display *, XErrorEvent *) = XSetErrorHandler(xwin_ignore_error);
+        int (*handler)(Display *, XErrorEvent *) = XSetErrorHandler(ignore_error);
         XKillClient(d, *(Pixmap *)previous);
         XSync(d, False);
         XSetErrorHandler(handler);
@@ -172,15 +172,6 @@ const char *xwin_key(Display *d, XKeyEvent *event, unsigned int *character)
     return name ? name : "";
 }
 
-gboolean printable(gunichar c)
-{
-    GUnicodeType type = g_unichar_type(c);
-    return c == ' ' || !(type == G_UNICODE_CONTROL || type == G_UNICODE_FORMAT || type == G_UNICODE_UNASSIGNED ||
-                         type == G_UNICODE_PRIVATE_USE || type == G_UNICODE_SURROGATE ||
-                         type == G_UNICODE_LINE_SEPARATOR || type == G_UNICODE_PARAGRAPH_SEPARATOR ||
-                         type == G_UNICODE_SPACE_SEPARATOR);
-}
-
 void xwin_cursors(Display *d, Cursor *arrow, Cursor *hand)
 {
     *arrow = XcursorLibraryLoadCursor(d, "default");
@@ -189,17 +180,4 @@ void xwin_cursors(Display *d, Cursor *arrow, Cursor *hand)
     *hand = XcursorLibraryLoadCursor(d, "pointer");
     if (!*hand)
         *hand = XcursorLibraryLoadCursor(d, "hand2");
-}
-
-char *updating_line(int japanese)
-{
-    return strdup(japanese ? "更新しています。電源を切らないでください..." : "Updating. Do not turn off your computer...");
-}
-
-int has_kana(const char *text)
-{
-    for (const unsigned char *c = (const unsigned char *)text; *c; c++)
-        if (c[0] == 0xe3 && c[1] >= 0x81 && c[1] <= 0x83)
-            return 1;
-    return 0;
 }

@@ -69,17 +69,14 @@ static gboolean write_ipc(const char *name, const char *data)
     return done;
 }
 
-/* A line with KIND for the proxy, after those of the WM. */
-static void tell_proxy(const char *kind)
+/* "NUMBER KIND" for the proxy, which acts on a number it has not seen yet:
+ * one far from the WM's own count, which starts at 1 with the session. */
+static gboolean tell_proxy(const char *kind)
 {
-    char *path = g_build_filename(ipc, "shellkeys.tsv", NULL);
-    FILE *file = fopen(path, "a");
-    if (file) {
-        fprintf(file, "%s\n", kind);
-        fclose(file);
-    } else
-        fprintf(stderr, NAME ": cannot write %s\n", path);
-    g_free(path);
+    char *line = g_strdup_printf("%u %s\n", (1u << 30) + (unsigned)(g_get_real_time() / 1000 % (1u << 30)), kind);
+    gboolean done = write_ipc("shellkeys.tsv", line);
+    g_free(line);
+    return done;
 }
 
 static void change_password(void)
@@ -108,8 +105,6 @@ static void leave(void)
 static void go(W2kPage page, guint32 focus)
 {
     screen->page = page;
-    if (page != W2K_SECURITY)
-        w2k_place(screen, page);
     screen->focus = focus;
     screen->pressed = 0;
     screen->combo_open = FALSE;
@@ -152,6 +147,11 @@ static void activate(guint32 id)
         tell_proxy(action == W2K_IDS_LOGOFF_USER ? "logoff" : action == W2K_IDS_RESTART ? "reboot" : "shutdown");
         leave();
     }
+}
+
+static gboolean is(const char *name, const char *a, const char *b)
+{
+    return !strcmp(name, a) || (b && !strcmp(name, b));
 }
 
 static void key(const char *name, gunichar character, unsigned int state)
@@ -216,8 +216,6 @@ static void press(int x, int y)
             return;
         }
     }
-    if (w2k_drag_press(s, width, height, x, y))
-        return;
     guint32 target = w2k_hit(s, width, height, x, y);
     if (w2k_choose(s, target))
         s->focus = W2K_IDC_ACTION;
@@ -229,8 +227,6 @@ static void release(int x, int y)
 {
     guint32 pressed = screen->pressed;
     screen->pressed = 0;
-    if (w2k_drag_release(screen))
-        return;
     if (pressed && w2k_hit(screen, width, height, x, y) == pressed)
         activate(pressed);
 }
@@ -273,8 +269,6 @@ static gboolean on_x(gint fd, GIOCondition condition, gpointer unused)
                 screen->combo_highlight = target;
                 changed = TRUE;
             }
-        } else if (e.type == MotionNotify) {
-            changed |= w2k_drag_motion(screen, e.xmotion.x, e.xmotion.y);
         } else if (e.type == MapNotify && e.xmap.window != window) {
             /* Stay above what the session maps meanwhile, as winlogon's desktop does. */
             XRaiseWindow(d, window);

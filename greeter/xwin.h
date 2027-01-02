@@ -5,7 +5,6 @@
 #define GREETER_XWIN_H
 
 #include <cairo.h>
-#include <glib.h>
 #include <X11/Xlib.h>
 
 /* A server pixmap holding SURFACE (cairo RGB24 or ARGB32), of the root's depth. */
@@ -40,19 +39,7 @@ Display *xwin_open(void);
 /* A key press as its X keysym name ("" without one) and the character it types
  * (0 for none; Ctrl, Alt and Win combinations type nothing). */
 const char *xwin_key(Display *d, XKeyEvent *event, unsigned int *character);
-/* Whether a password box takes CHARACTER. */
-gboolean printable(gunichar character);
-/* Whether NAME is one of the names after it. */
-#define is(name, ...) g_strv_contains((const char *const[]){__VA_ARGS__, NULL}, name)
-/* An error handler, for requests that the server may refuse. */
-int xwin_ignore_error(Display *d, XErrorEvent *event);
 /* The theme's arrow and hand. */
 void xwin_cursors(Display *d, Cursor *arrow, Cursor *hand);
-
-/* The log-off screens' line while win4wine is being updated ("updating"), in
- * Japanese or English; to be freed. */
-char *updating_line(int japanese);
-/* Whether TEXT, a line of the shell's own, is in Japanese. */
-int has_kana(const char *text);
 
 #endif

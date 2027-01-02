@@ -33,11 +33,6 @@ seat=/etc/lightdm/lightdm.conf.d/95-xp-greeter.conf
 sudo() { if [[ $EUID -eq 0 ]]; then "$@"; else command sudo "$@"; fi; }
 # The lock screens' PAM service: Debian's common-auth, or the system-auth of
 # Arch Linux and Fedora.
-install_switcher() {
-    sudo install -Dm755 "$root/greeter/switch-greeter.sh" /usr/local/bin/win4wine-switch-greeter
-    printf 'lightdm ALL=(root) NOPASSWD: /usr/local/bin/win4wine-switch-greeter\n' |
-        sudo install -Dm440 /dev/stdin /etc/sudoers.d/win4wine-switch-greeter
-}
 install_lock_pam() {
     if [[ -e /etc/pam.d/common-auth ]]; then
         sudo install -Dm644 "$root/greeter/win4wine-lock.pam" /etc/pam.d/win4wine-lock
@@ -49,7 +44,6 @@ install_lock_pam() {
 }
 if [[ ${1:-} == --lock ]]; then
     install_lock_pam
-    install_switcher
     exit 0
 fi
 if [[ ${1:-} == --remove ]]; then
@@ -72,7 +66,6 @@ if [[ ${1:-} == --update ]]; then
     done
     # The lock screens of all the shells check the password with it now.
     install_lock_pam
-    install_switcher
     sudo rm -rf "$share/code"
     exit 0
 fi
@@ -93,7 +86,6 @@ if [[ ${1:-} == --win7 || ${1:-} == --vista ]]; then
     sudo rm -rf "$share/code"
     # The session's lock screen checks the password with this.
     install_lock_pam
-    install_switcher
     sudo install -m644 "$assets"/system32/{authui,imageres}.dll "$assets/branding/basebrd.dll" "$assets/pictures/user.bmp" \
         "$share/$kind/"
     sudo install -m644 "$assets/system32/$ui/authui.dll.mui" "$share/$kind/$ui/"
@@ -125,7 +117,6 @@ if [[ ${1:-} == --win2k ]]; then
     sudo install -Dm755 "$root/.local/bridge/win2k-greeter" /usr/local/libexec/win4wine-win2k-greeter
     sudo rm -rf "$share/code"
     install_lock_pam
-    install_switcher
     # msgina's dialogs and winlogon's status lines.
     sudo install -m644 "$assets"/system32/{msgina.dll,winlogon.exe} "$share/win2k/system32/"
     for f in "${fonts[@]}"; do sudo install -m644 "$assets/$f" "$share/win2k/fonts/"; done
@@ -150,7 +141,6 @@ if [[ ${1:-} == --reactos ]]; then
     sudo install -Dm755 "$root/.local/bridge/reactos-greeter" /usr/local/libexec/win4wine-reactos-greeter
     sudo rm -rf "$share/code"
     install_lock_pam
-    install_switcher
     sudo install -m644 "$assets/system32/msgina.dll" "$share/reactos/system32/"
     sudo install -m644 "$assets/wallpaper/Nebula.bmp" "$share/reactos/wallpaper/"
     sudo install -m644 "$assets"/fonts/{tahoma.ttf,tahomabd.ttf,DroidSansFallback.ttf} "$share/reactos/fonts/"
