@@ -115,17 +115,6 @@ char *windows_path(const char *path);
 /* The checkout this program belongs to: its directory's parent, from
  * /proc/self/exe (.local/bridge/NAME -> the checkout). */
 const char *checkout_root(void);
-/* Below the root, only in an install for all users (scripts/system-install.sh):
- * what a new user's session.json is made from. */
-#define SYSTEM_CONFIG ".local/session.json"
-/* The checkout that the settings tool updates (w4w setup-tool finds the same one):
- * for an install for all users the one it was copied from, where that is this
- * user's; else checkout_root(). To be freed. */
-char *settings_root(void);
-/* Whether both files can be read and have the same bytes. */
-bool same_contents(const char *a, const char *b);
-/* ARGS as one Windows command line (Python's subprocess.list2cmdline). */
-char *list2cmdline(char **args);
 /* A NULL-terminated argv of the given strings (copied). */
 char **strv_new(const char *first, ...) G_GNUC_NULL_TERMINATED;
 void strv_append(char ***strv, const char *item);

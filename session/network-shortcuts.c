@@ -1027,6 +1027,39 @@ static void entry_free(Entry *e)
     g_free(e);
 }
 
+/* ARGS as one Windows command line (Python's subprocess.list2cmdline). */
+static char *list2cmdline(char **args)
+{
+    GString *out = g_string_new(NULL);
+    for (char **a = args; *a; a++) {
+        if (a != args)
+            g_string_append_c(out, ' ');
+        bool needquote = strchr(*a, ' ') || strchr(*a, '\t') || !**a;
+        if (needquote)
+            g_string_append_c(out, '"');
+        size_t backslashes = 0;
+        for (const char *c = *a; *c; c++) {
+            if (*c == '\\')
+                backslashes++;
+            else if (*c == '"') {
+                for (size_t i = 0; i < backslashes * 2; i++)
+                    g_string_append_c(out, '\\');
+                backslashes = 0;
+                g_string_append(out, "\\\"");
+            } else {
+                for (; backslashes; backslashes--)
+                    g_string_append_c(out, '\\');
+                g_string_append_c(out, *c);
+            }
+        }
+        for (size_t i = 0; i < backslashes * (needquote ? 2 : 1); i++)
+            g_string_append_c(out, '\\');
+        if (needquote)
+            g_string_append_c(out, '"');
+    }
+    return g_string_free(out, FALSE);
+}
+
 static void add_entry(GPtrArray *result, const char *device, const char *title, const char *kind, const char *icon,
                       const char *url, char **command, const char *description)
 {
@@ -1350,12 +1383,8 @@ static char *win2k_nethood(const char *prefix, const char *user)
 
 static void folder_init(Folder *f, const char *prefix, const char *wine, const char *user)
 {
-    /* Beside the profile, where that is the Linux home (w4w shared). */
-    char *profile = g_strdup_printf("%s/drive_c/users/%s", prefix, user);
-    char *store = g_strconcat(user, g_file_test(profile, G_FILE_TEST_IS_SYMLINK) ? ".WIN4WINE" : "", NULL);
-    g_free(profile);
     char *relative = WIN2K ? win2k_nethood(prefix, user)
-                           : g_strdup_printf("users/%s/AppData/Roaming/Microsoft/Windows/Network Shortcuts", store);
+                           : g_strdup_printf("users/%s/AppData/Roaming/Microsoft/Windows/Network Shortcuts", user);
     f->prefix = g_strdup(prefix);
     f->wine = g_strdup(wine);
     f->links = g_build_filename(prefix, "drive_c", relative, NULL);
@@ -1367,7 +1396,6 @@ static void folder_init(Folder *f, const char *prefix, const char *wine, const c
     f->state_dir = g_build_filename(prefix, STATE, NULL);
     f->state_file = g_build_filename(f->state_dir, "state.json", NULL);
     f->computers_file = g_build_filename(f->state_dir, "computers.txt", NULL);
-    g_free(store);
     g_free(backslashed);
     g_free(relative);
 }
@@ -1487,6 +1515,17 @@ static int folder_remove_all(const Folder *f)
     }
     links_free(&old);
     return count;
+}
+
+static bool same_contents(const char *a, const char *b)
+{
+    char *x = NULL, *y = NULL;
+    gsize nx, ny;
+    bool same = g_file_get_contents(a, &x, &nx, NULL) && g_file_get_contents(b, &y, &ny, NULL) && nx == ny &&
+                !memcmp(x, y, nx);
+    g_free(x);
+    g_free(y);
+    return same;
 }
 
 /* What the shortcuts start, and what writes them (WRITER). */
